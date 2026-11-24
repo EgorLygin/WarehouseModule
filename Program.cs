@@ -1,4 +1,6 @@
 using WarehouseModule.Data;
+using WarehouseModule.Forms;
+using WarehouseModule.Utils;
 
 namespace WarehouseModule;
 
@@ -23,6 +25,20 @@ internal static class Program
             return;
         }
 
-        Application.Run(new Form1());
+        while (true)
+        {
+            using var loginForm = new LoginForm();
+            if (loginForm.ShowDialog() != DialogResult.OK || !CurrentSession.IsAuthenticated)
+                break;
+
+            using var mainForm = new MainForm();
+            Application.Run(mainForm);
+
+            bool switchUser = mainForm.SwitchUserRequested;
+            CurrentSession.Logout();
+
+            if (!switchUser)
+                break;
+        }
     }
 }
