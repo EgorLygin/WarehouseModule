@@ -13,9 +13,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Models\" />
-    <Folder Include="Data\" />
-    <Folder Include="Services\" />
     <Folder Include="Forms\" />
     <Folder Include="Utils\" />
   </ItemGroup>

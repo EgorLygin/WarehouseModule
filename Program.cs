@@ -1,17 +1,28 @@
-namespace WarehouseModule
+using WarehouseModule.Data;
+
+namespace WarehouseModule;
+
+internal static class Program
 {
-    internal static class Program
+    [STAThread]
+    static void Main()
     {
-        /// <summary>
-        ///  The main entry point for the application.
-        /// </summary>
-        [STAThread]
-        static void Main()
+        ApplicationConfiguration.Initialize();
+
+        try
         {
-            // To customize application configuration such as set high DPI settings or default font,
-            // see https://aka.ms/applicationconfiguration.
-            ApplicationConfiguration.Initialize();
-            Application.Run(new Form1());
+            DatabaseHelper.InitializeDatabase();
         }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"Ошибка инициализации базы данных:\n{ex.Message}",
+                "Критическая ошибка",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+
+        Application.Run(new Form1());
     }
 }
