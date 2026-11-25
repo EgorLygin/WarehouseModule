@@ -100,4 +100,13 @@ public class UserRepository
         cmd.Parameters.AddWithValue("@id", userId);
         cmd.ExecuteNonQuery();
     }
+
+    public void DeleteUser(int userId)
+    {
+        using var conn = DatabaseHelper.GetConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM Users WHERE Id = @id;";
+        cmd.Parameters.AddWithValue("@id", userId);
+        cmd.ExecuteNonQuery();
+    }
 }

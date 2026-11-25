@@ -32,7 +32,7 @@ public static class DatabaseHelper
                 Login TEXT NOT NULL UNIQUE,
                 PasswordHash TEXT NOT NULL,
                 FullName TEXT NOT NULL,
-                Role TEXT NOT NULL CHECK (Role IN ('Admin', 'User')),
+                Role TEXT NOT NULL CHECK (Role IN ('SuperAdmin', 'Admin', 'User')),
                 IsActive INTEGER NOT NULL DEFAULT 1
             );
 
@@ -112,19 +112,22 @@ public static class DatabaseHelper
         if (usersCount > 0)
             return;
 
-        string adminHash = PasswordHasher.ComputeSha256("admin123");
+        string superAdminHash = PasswordHasher.ComputeSha256("admin123");
+        string adminHash = PasswordHasher.ComputeSha256("manager123");
         string userHash = PasswordHasher.ComputeSha256("user123");
         string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
-        // 1. Пользователи (админ и обычный кладовщик)
+        // 1. Пользователи (главный админ, обычный админ и кладовщик)
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = transaction;
             cmd.CommandText = """
                 INSERT INTO Users (Login, PasswordHash, FullName, Role, IsActive) VALUES
-                ('admin', @adminHash, 'Администратор склада', 'Admin', 1),
-                ('user',  @userHash,  'Иванов Иван (кладовщик)', 'User', 1);
+                ('admin',   @superAdminHash, 'Главный администратор склада', 'SuperAdmin', 1),
+                ('manager', @adminHash,      'Сидоров Алексей (администратор)', 'Admin', 1),
+                ('user',    @userHash,       'Иванов Иван (кладовщик)', 'User', 1);
                 """;
+            cmd.Parameters.AddWithValue("@superAdminHash", superAdminHash);
             cmd.Parameters.AddWithValue("@adminHash", adminHash);
             cmd.Parameters.AddWithValue("@userHash", userHash);
             cmd.ExecuteNonQuery();
@@ -157,7 +160,7 @@ public static class DatabaseHelper
             cmd.ExecuteNonQuery();
         }
 
-        // 4. Демонстрационная номенклатура (включая позиции на критическом и нулевом остатке)
+        // 4. Демонстрационная номенклатура
         using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = transaction;

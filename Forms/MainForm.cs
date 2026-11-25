@@ -1,4 +1,5 @@
-﻿using WarehouseModule.Data;
+﻿using Microsoft.Data.Sqlite;
+using WarehouseModule.Data;
 using WarehouseModule.Models;
 using WarehouseModule.Utils;
 
@@ -15,8 +16,11 @@ public class MainForm : Form
     private readonly CheckBox _chkLowStock;
     private readonly DataGridView _gridProducts;
     private readonly Label _lblSummary;
+
     private readonly HistoryTabControl _historyTab;
     private readonly ReportsTabControl _reportsTab;
+    private readonly CatalogsTabControl? _catalogsTab;
+    private readonly AdminTabControl? _adminTab;
 
     public bool SwitchUserRequested { get; private set; }
 
@@ -25,8 +29,7 @@ public class MainForm : Form
         var user = CurrentSession.CurrentUser
             ?? throw new InvalidOperationException("Пользователь не авторизован.");
 
-        string roleCaption = user.IsAdmin ? "Администратор" : "Кладовщик";
-
+        string roleCaption = user.RoleDisplayName;
         Text = $"Программный модуль «Склад» — {user.FullName} ({roleCaption})";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1020, 640);
@@ -201,16 +204,19 @@ public class MainForm : Form
             var sep = new Label { Text = "|", AutoSize = true, Margin = new Padding(8, 7, 8, 0), ForeColor = Color.Gray };
 
             var btnAddProduct = CreateActionButton("Добавить товар", SystemColors.Control);
-            btnAddProduct.Click += (_, _) =>
-                MessageBox.Show("Форма добавления товара будет подключена на Этапе 7.", "Этап 7", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            btnAddProduct.Click += (_, _) => OpenProductDialog(null);
 
             var btnEditProduct = CreateActionButton("Редактировать", SystemColors.Control);
             btnEditProduct.Click += (_, _) =>
-                MessageBox.Show("Форма редактирования товара будет подключена на Этапе 7.", "Этап 7", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            {
+                if (_gridProducts.CurrentRow?.DataBoundItem is Product p)
+                    OpenProductDialog(p);
+                else
+                    MessageBox.Show("Выберите товар для редактирования.", "Нет выбора", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
 
             var btnDeleteProduct = CreateActionButton("Удалить товар", SystemColors.Control);
-            btnDeleteProduct.Click += (_, _) =>
-                MessageBox.Show("Удаление товара будет подключено на Этапе 7.", "Этап 7", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            btnDeleteProduct.Click += (_, _) => DeleteSelectedProduct();
 
             actionPanel.Controls.AddRange(new Control[] { sep, btnAddProduct, btnEditProduct, btnDeleteProduct });
         }
@@ -257,7 +263,10 @@ public class MainForm : Form
         tabStock.Controls.Add(filterPanel);
         tabStock.Controls.Add(summaryPanel);
 
-        // Вкладки
+        // Вкладки «Отчёты» и «История операций»
+        _reportsTab = new ReportsTabControl();
+        tabReports.Controls.Add(_reportsTab);
+
         _historyTab = new HistoryTabControl(() =>
         {
             LoadProducts();
@@ -265,31 +274,47 @@ public class MainForm : Form
         });
         tabHistory.Controls.Add(_historyTab);
 
-        _reportsTab = new ReportsTabControl();
-        tabReports.Controls.Add(_reportsTab);
-
         _tabs.TabPages.Add(tabStock);
         _tabs.TabPages.Add(tabHistory);
         _tabs.TabPages.Add(tabReports);
-        _tabs.SelectedIndexChanged += (_, _) =>
-        {
-            if (_tabs.SelectedTab == tabStock)
-                LoadProducts();
-            else if (_tabs.SelectedTab == tabHistory)
-                _historyTab.LoadOperations();
-            else if (_tabs.SelectedTab == tabReports)
-                _reportsTab.GenerateReport();
-        };
+
+        // Вкладки администратора
+        TabPage? tabCatalogs = null;
+        TabPage? tabAdmin = null;
 
         if (user.IsAdmin)
         {
-            var tabCatalogs = new TabPage("Справочники");
-            var tabAdmin = new TabPage("Администрирование");
-            AddPlaceholder(tabCatalogs, "Управление категориями и поставщиками (Этап 7).");
-            AddPlaceholder(tabAdmin, "Управление пользователями, журнал аудита и резервное копирование БД (Этап 7).");
+            tabCatalogs = new TabPage("Справочники");
+            _catalogsTab = new CatalogsTabControl(() =>
+            {
+                LoadCategoryFilter();
+                LoadProducts();
+            });
+            tabCatalogs.Controls.Add(_catalogsTab);
+
+            tabAdmin = new TabPage("Администрирование");
+            _adminTab = new AdminTabControl(() =>
+            {
+                LoadCategoryFilter();
+                LoadProducts();
+                _historyTab.LoadOperations();
+                _reportsTab.GenerateReport();
+                _catalogsTab.LoadAll();
+            });
+            tabAdmin.Controls.Add(_adminTab);
+
             _tabs.TabPages.Add(tabCatalogs);
             _tabs.TabPages.Add(tabAdmin);
         }
+
+        _tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (_tabs.SelectedTab == tabStock) LoadProducts();
+            else if (_tabs.SelectedTab == tabHistory) _historyTab.LoadOperations();
+            else if (_tabs.SelectedTab == tabReports) _reportsTab.GenerateReport();
+            else if (_tabs.SelectedTab == tabCatalogs) _catalogsTab?.LoadAll();
+            else if (_tabs.SelectedTab == tabAdmin) _adminTab?.LoadAll();
+        };
 
         Controls.Add(_tabs);
         Controls.Add(topBar);
@@ -310,18 +335,6 @@ public class MainForm : Form
             BackColor = backColor,
             UseVisualStyleBackColor = backColor == SystemColors.Control
         };
-    }
-
-    private static void AddPlaceholder(TabPage page, string text)
-    {
-        page.Controls.Add(new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 11F),
-            ForeColor = Color.DimGray,
-            Text = text
-        });
     }
 
     private void ConfigureProductsGridColumns()
@@ -459,10 +472,50 @@ public class MainForm : Form
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             LoadProducts();
-            MessageBox.Show($"Операция «{operationType}» успешно проведена.", "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            LoadProducts();
             _historyTab.LoadOperations();
             _reportsTab.GenerateReport();
+            MessageBox.Show($"Операция «{operationType}» успешно проведена.", "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    private void OpenProductDialog(Product? editingProduct)
+    {
+        var categories = _catalogRepo.GetCategories();
+        if (categories.Count == 0)
+        {
+            MessageBox.Show("Сначала добавьте хотя бы одну категорию на вкладке «Справочники».", "Нет категорий", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var dlg = new ProductEditForm(categories, editingProduct);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            LoadProducts();
+            _reportsTab.GenerateReport();
+        }
+    }
+
+    private void DeleteSelectedProduct()
+    {
+        if (_gridProducts.CurrentRow?.DataBoundItem is not Product p)
+        {
+            MessageBox.Show("Выберите товар для удаления.", "Нет выбора", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (MessageBox.Show($"Удалить товар «[{p.Sku}] {p.Name}»?", "Подтверждение удаления", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            _catalogRepo.DeleteProduct(p.Id);
+            _auditRepo.Log(CurrentSession.CurrentUser?.Id, "Удаление товара", $"[{p.Sku}] {p.Name}");
+            LoadProducts();
+            _reportsTab.GenerateReport();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            MessageBox.Show("Нельзя удалить товар, по которому уже есть записи в истории операций.", "Ограничение целостности", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 }

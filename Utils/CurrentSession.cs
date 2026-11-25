@@ -10,6 +10,8 @@ public static class CurrentSession
 
     public static bool IsAdmin => CurrentUser?.IsAdmin ?? false;
 
+    public static bool IsSuperAdmin => CurrentUser?.IsSuperAdmin ?? false;
+
     public static void Login(User user)
     {
         CurrentUser = user;
