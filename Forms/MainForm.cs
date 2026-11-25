@@ -30,6 +30,7 @@ public class MainForm : Form
             ?? throw new InvalidOperationException("Пользователь не авторизован.");
 
         string roleCaption = user.RoleDisplayName;
+
         Text = $"Программный модуль «Склад» — {user.FullName} ({roleCaption})";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1020, 640);
@@ -67,19 +68,25 @@ public class MainForm : Form
             Margin = new Padding(0)
         };
 
-        var btnChangePassword = new Button
+        // Смена собственного пароля — ТОЛЬКО для главного администратора
+        if (user.IsSuperAdmin)
         {
-            Text = "Сменить пароль",
-            AutoSize = true,
-            MinimumSize = new Size(130, 32),
-            Padding = new Padding(6, 0, 6, 0),
-            Margin = new Padding(0, 0, 8, 0)
-        };
-        btnChangePassword.Click += (_, _) =>
-        {
-            using var dlg = new ChangePasswordForm();
-            dlg.ShowDialog(this);
-        };
+            var btnChangePassword = new Button
+            {
+                Text = "Сменить пароль",
+                AutoSize = true,
+                MinimumSize = new Size(130, 32),
+                Padding = new Padding(6, 0, 6, 0),
+                Margin = new Padding(0, 0, 8, 0)
+            };
+            btnChangePassword.Click += (_, _) =>
+            {
+                using var dlg = new ChangePasswordForm();
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                    _adminTab?.LoadAll();
+            };
+            topButtons.Controls.Add(btnChangePassword);
+        }
 
         var btnSwitchUser = new Button
         {
@@ -96,7 +103,7 @@ public class MainForm : Form
             Close();
         };
 
-        topButtons.Controls.AddRange(new Control[] { btnChangePassword, btnSwitchUser });
+        topButtons.Controls.Add(btnSwitchUser);
         topBar.Controls.Add(lblUser, 0, 0);
         topBar.Controls.Add(topButtons, 1, 0);
 
@@ -198,7 +205,7 @@ public class MainForm : Form
 
         actionPanel.Controls.AddRange(new Control[] { btnIncoming, btnOutgoing, btnWriteOff });
 
-        // Кнопки управления номенклатурой — ТОЛЬКО для администратора
+        // Кнопки управления номенклатурой — ТОЛЬКО для администраторов
         if (user.IsAdmin)
         {
             var sep = new Label { Text = "|", AutoSize = true, Margin = new Padding(8, 7, 8, 0), ForeColor = Color.Gray };
@@ -257,7 +264,6 @@ public class MainForm : Form
         };
         summaryPanel.Controls.Add(_lblSummary);
 
-        // Порядок добавления для корректного Dock
         tabStock.Controls.Add(_gridProducts);
         tabStock.Controls.Add(actionPanel);
         tabStock.Controls.Add(filterPanel);

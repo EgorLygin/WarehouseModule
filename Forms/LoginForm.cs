@@ -21,42 +21,42 @@ public class LoginForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(380, 265);
+        ClientSize = new Size(380, 295);
         Font = new Font("Segoe UI", 10F);
 
         var lblTitle = new Label
         {
             Text = "Вход в программный модуль «Склад»",
-            Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
             AutoSize = false,
             TextAlign = ContentAlignment.MiddleCenter,
-            Location = new Point(20, 16),
+            Location = new Point(20, 12),
             Size = new Size(340, 44)
         };
 
         var lblLogin = new Label
         {
             Text = "Логин:",
-            Location = new Point(25, 60),
+            Location = new Point(25, 64),
             AutoSize = true
         };
 
         _txtLogin = new TextBox
         {
-            Location = new Point(25, 84),
+            Location = new Point(25, 88),
             Size = new Size(330, 27)
         };
 
         var lblPassword = new Label
         {
             Text = "Пароль:",
-            Location = new Point(25, 118),
+            Location = new Point(25, 122),
             AutoSize = true
         };
 
         _txtPassword = new TextBox
         {
-            Location = new Point(25, 142),
+            Location = new Point(25, 146),
             Size = new Size(330, 27),
             UseSystemPasswordChar = true
         };
@@ -64,7 +64,7 @@ public class LoginForm : Form
         _chkShowPassword = new CheckBox
         {
             Text = "Показать пароль",
-            Location = new Point(25, 174),
+            Location = new Point(25, 178),
             AutoSize = true
         };
         _chkShowPassword.CheckedChanged += (_, _) =>
@@ -77,23 +77,23 @@ public class LoginForm : Form
             Text = string.Empty,
             ForeColor = Color.Firebrick,
             AutoSize = false,
-            Location = new Point(25, 198),
-            Size = new Size(330, 22)
+            Location = new Point(25, 204),
+            Size = new Size(330, 38)
         };
 
         _btnLogin = new Button
         {
             Text = "Войти",
-            Location = new Point(155, 224),
-            Size = new Size(95, 30)
+            Location = new Point(155, 248),
+            Size = new Size(95, 32)
         };
         _btnLogin.Click += BtnLogin_Click;
 
         _btnCancel = new Button
         {
             Text = "Выход",
-            Location = new Point(260, 224),
-            Size = new Size(95, 30),
+            Location = new Point(260, 248),
+            Size = new Size(95, 32),
             DialogResult = DialogResult.Cancel
         };
 

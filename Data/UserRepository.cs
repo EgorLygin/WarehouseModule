@@ -10,7 +10,7 @@ public class UserRepository
         using var conn = DatabaseHelper.GetConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT Id, Login, PasswordHash, FullName, Role, IsActive
+            SELECT Id, Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive
             FROM Users
             WHERE LOWER(Login) = LOWER(@login)
             LIMIT 1;
@@ -26,9 +26,10 @@ public class UserRepository
             Id = reader.GetInt32(0),
             Login = reader.GetString(1),
             PasswordHash = reader.GetString(2),
-            FullName = reader.GetString(3),
-            Role = reader.GetString(4),
-            IsActive = reader.GetInt32(5) == 1
+            PasswordEncrypted = reader.GetString(3),
+            FullName = reader.GetString(4),
+            Role = reader.GetString(5),
+            IsActive = reader.GetInt32(6) == 1
         };
     }
 
@@ -37,7 +38,11 @@ public class UserRepository
         var list = new List<User>();
         using var conn = DatabaseHelper.GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Login, PasswordHash, FullName, Role, IsActive FROM Users ORDER BY Id;";
+        cmd.CommandText = """
+            SELECT Id, Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive
+            FROM Users
+            ORDER BY Id;
+            """;
 
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -47,9 +52,10 @@ public class UserRepository
                 Id = reader.GetInt32(0),
                 Login = reader.GetString(1),
                 PasswordHash = reader.GetString(2),
-                FullName = reader.GetString(3),
-                Role = reader.GetString(4),
-                IsActive = reader.GetInt32(5) == 1
+                PasswordEncrypted = reader.GetString(3),
+                FullName = reader.GetString(4),
+                Role = reader.GetString(5),
+                IsActive = reader.GetInt32(6) == 1
             });
         }
 
@@ -61,11 +67,12 @@ public class UserRepository
         using var conn = DatabaseHelper.GetConnection();
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO Users (Login, PasswordHash, FullName, Role, IsActive)
-            VALUES (@login, @hash, @fullName, @role, 1);
+            INSERT INTO Users (Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive)
+            VALUES (@login, @hash, @enc, @fullName, @role, 1);
             """;
         cmd.Parameters.AddWithValue("@login", login.Trim());
         cmd.Parameters.AddWithValue("@hash", PasswordHasher.ComputeSha256(plainPassword));
+        cmd.Parameters.AddWithValue("@enc", PasswordHasher.Encrypt(plainPassword));
         cmd.Parameters.AddWithValue("@fullName", fullName.Trim());
         cmd.Parameters.AddWithValue("@role", role);
         cmd.ExecuteNonQuery();
@@ -75,8 +82,9 @@ public class UserRepository
     {
         using var conn = DatabaseHelper.GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Users SET PasswordHash = @hash WHERE Id = @id;";
+        cmd.CommandText = "UPDATE Users SET PasswordHash = @hash, PasswordEncrypted = @enc WHERE Id = @id;";
         cmd.Parameters.AddWithValue("@hash", PasswordHasher.ComputeSha256(newPlainPassword));
+        cmd.Parameters.AddWithValue("@enc", PasswordHasher.Encrypt(newPlainPassword));
         cmd.Parameters.AddWithValue("@id", userId);
         cmd.ExecuteNonQuery();
     }

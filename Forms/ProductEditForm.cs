@@ -62,7 +62,7 @@ public class ProductEditForm : Form
         y += 36;
 
         var lblPrice = new Label { Text = "Цена, ₽:", Location = new Point(20, y), AutoSize = true };
-        var lblQty = new Label { Text = isEdit ? "Текущий остаток:" : "Начальный остаток:", Location = new Point(170, y), AutoSize = true };
+        var lblQty = new Label { Text = isEdit ? "Остаток:" : "Нач. остаток:", Location = new Point(170, y), AutoSize = true };
         var lblMin = new Label { Text = "Мин. порог:", Location = new Point(315, y), AutoSize = true };
         y += 22;
 

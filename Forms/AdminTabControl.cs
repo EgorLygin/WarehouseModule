@@ -64,16 +64,20 @@ public class AdminTabControl : UserControl
         btnAddUser.Click += BtnAddUser_Click;
         userButtons.Controls.Add(btnAddUser);
 
-        // Смена ролей доступна ТОЛЬКО главному администратору
+        // Смена ролей, смена и просмотр паролей — ТОЛЬКО для главного администратора
         if (CurrentSession.IsSuperAdmin)
         {
             var btnToggleRole = MakeBtn("Сменить роль", SystemColors.Control);
             btnToggleRole.Click += BtnToggleRole_Click;
-            userButtons.Controls.Add(btnToggleRole);
-        }
 
-        var btnResetPwd = MakeBtn("Сбросить пароль", SystemColors.Control);
-        btnResetPwd.Click += BtnResetPwd_Click;
+            var btnResetPwd = MakeBtn("Сбросить пароль", SystemColors.Control);
+            btnResetPwd.Click += BtnResetPwd_Click;
+
+            var btnShowPwd = MakeBtn("Показать пароль", Color.FromArgb(230, 240, 255));
+            btnShowPwd.Click += BtnShowPwd_Click;
+
+            userButtons.Controls.AddRange(new Control[] { btnToggleRole, btnResetPwd, btnShowPwd });
+        }
 
         var btnToggleActive = MakeBtn("Заблокировать / Разблокировать", Color.FromArgb(255, 245, 224));
         btnToggleActive.Click += BtnToggleActive_Click;
@@ -81,7 +85,7 @@ public class AdminTabControl : UserControl
         var btnDeleteUser = MakeBtn("Удалить пользователя", Color.FromArgb(255, 236, 236));
         btnDeleteUser.Click += BtnDeleteUser_Click;
 
-        userButtons.Controls.AddRange(new Control[] { btnResetPwd, btnToggleActive, btnDeleteUser });
+        userButtons.Controls.AddRange(new Control[] { btnToggleActive, btnDeleteUser });
 
         _gridUsers = CreateGrid();
         _gridUsers.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(User.Id), HeaderText = "ID", FillWeight = 30 });
@@ -290,6 +294,12 @@ public class AdminTabControl : UserControl
 
     private void BtnResetPwd_Click(object? sender, EventArgs e)
     {
+        if (!CurrentSession.IsSuperAdmin)
+        {
+            MessageBox.Show("Сбрасывать пароли пользователей может только главный администратор.", "Недостаточно прав", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         if (_gridUsers.CurrentRow?.DataBoundItem is not User target) return;
 
         if (!CanManageTarget(target, out string reason))
@@ -322,7 +332,7 @@ public class AdminTabControl : UserControl
                 return;
             }
             _userRepo.UpdatePassword(target.Id, txt.Text);
-            _auditRepo.Log(CurrentSession.CurrentUser?.Id, "Сброс пароля", $"Сброшен пароль пользователю {target.Login}");
+            _auditRepo.Log(CurrentSession.CurrentUser?.Id, "Сброс пароля", $"Главный администратор сбросил пароль пользователю {target.Login}");
             dlg.DialogResult = DialogResult.OK;
             dlg.Close();
         };
@@ -333,8 +343,36 @@ public class AdminTabControl : UserControl
 
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
-            LoadAudit();
+            LoadAll();
             MessageBox.Show($"Пароль для «{target.Login}» обновлён.", "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    private void BtnShowPwd_Click(object? sender, EventArgs e)
+    {
+        if (!CurrentSession.IsSuperAdmin)
+        {
+            MessageBox.Show("Просмотр паролей доступен только главному администратору.", "Недостаточно прав", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (_gridUsers.CurrentRow?.DataBoundItem is not User target) return;
+
+        try
+        {
+            string plainPassword = PasswordHasher.Decrypt(target.PasswordEncrypted);
+            _auditRepo.Log(CurrentSession.CurrentUser?.Id, "Просмотр пароля", $"Просмотрен пароль пользователя {target.Login}");
+            LoadAudit();
+
+            MessageBox.Show(
+                $"Логин: {target.Login}\nФИО: {target.FullName}\nРоль: {target.RoleDisplayName}\nПароль: {plainPassword}",
+                "Просмотр пароля (только главный администратор)",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Не удалось расшифровать пароль:\n{ex.Message}", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

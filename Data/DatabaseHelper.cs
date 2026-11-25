@@ -31,6 +31,7 @@ public static class DatabaseHelper
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
                 Login TEXT NOT NULL UNIQUE,
                 PasswordHash TEXT NOT NULL,
+                PasswordEncrypted TEXT NOT NULL DEFAULT '',
                 FullName TEXT NOT NULL,
                 Role TEXT NOT NULL CHECK (Role IN ('SuperAdmin', 'Admin', 'User')),
                 IsActive INTEGER NOT NULL DEFAULT 1
@@ -112,9 +113,6 @@ public static class DatabaseHelper
         if (usersCount > 0)
             return;
 
-        string superAdminHash = PasswordHasher.ComputeSha256("admin123");
-        string adminHash = PasswordHasher.ComputeSha256("manager123");
-        string userHash = PasswordHasher.ComputeSha256("user123");
         string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
 
         // 1. Пользователи (главный админ, обычный админ и кладовщик)
@@ -122,14 +120,17 @@ public static class DatabaseHelper
         {
             cmd.Transaction = transaction;
             cmd.CommandText = """
-                INSERT INTO Users (Login, PasswordHash, FullName, Role, IsActive) VALUES
-                ('admin',   @superAdminHash, 'Главный администратор склада', 'SuperAdmin', 1),
-                ('manager', @adminHash,      'Сидоров Алексей (администратор)', 'Admin', 1),
-                ('user',    @userHash,       'Иванов Иван (кладовщик)', 'User', 1);
+                INSERT INTO Users (Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive) VALUES
+                ('admin',   @saHash,  @saEnc,  'Главный администратор склада', 'SuperAdmin', 1),
+                ('manager', @admHash, @admEnc, 'Сидоров Алексей (администратор)', 'Admin', 1),
+                ('user',    @usrHash, @usrEnc, 'Иванов Иван (кладовщик)', 'User', 1);
                 """;
-            cmd.Parameters.AddWithValue("@superAdminHash", superAdminHash);
-            cmd.Parameters.AddWithValue("@adminHash", adminHash);
-            cmd.Parameters.AddWithValue("@userHash", userHash);
+            cmd.Parameters.AddWithValue("@saHash", PasswordHasher.ComputeSha256("admin123"));
+            cmd.Parameters.AddWithValue("@saEnc", PasswordHasher.Encrypt("admin123"));
+            cmd.Parameters.AddWithValue("@admHash", PasswordHasher.ComputeSha256("manager123"));
+            cmd.Parameters.AddWithValue("@admEnc", PasswordHasher.Encrypt("manager123"));
+            cmd.Parameters.AddWithValue("@usrHash", PasswordHasher.ComputeSha256("user123"));
+            cmd.Parameters.AddWithValue("@usrEnc", PasswordHasher.Encrypt("user123"));
             cmd.ExecuteNonQuery();
         }
 

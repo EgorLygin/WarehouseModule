@@ -35,6 +35,9 @@ public class AuthService
 
     public (bool Success, string ErrorMessage) ChangeOwnPassword(User user, string oldPassword, string newPassword)
     {
+        if (!user.IsSuperAdmin)
+            return (false, "Смена пароля разрешена только главному администратору.");
+
         if (!PasswordHasher.Verify(oldPassword, user.PasswordHash))
             return (false, "Текущий пароль введён неверно.");
 
@@ -43,7 +46,8 @@ public class AuthService
 
         _userRepo.UpdatePassword(user.Id, newPassword);
         user.PasswordHash = PasswordHasher.ComputeSha256(newPassword);
-        _auditRepo.Log(user.Id, "Смена пароля", "Пользователь самостоятельно изменил пароль");
+        user.PasswordEncrypted = PasswordHasher.Encrypt(newPassword);
+        _auditRepo.Log(user.Id, "Смена пароля", "Главный администратор изменил свой пароль");
         return (true, string.Empty);
     }
 }
