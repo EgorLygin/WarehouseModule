@@ -1,74 +1,69 @@
-﻿using System.Globalization;
+﻿using Microsoft.Data.SqlClient;
 using WarehouseModule.Models;
+using WarehouseModule.Utils;
 
-namespace WarehouseModule.Data;
-
-public class AuditRepository
+namespace WarehouseModule.Data
 {
-    public void Log(int? userId, string action, string details = "")
+    public class AuditRepository
     {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO AuditLog (UserId, Action, Details, CreatedAt)
-            VALUES (@userId, @action, @details, @createdAt);
-            """;
-        cmd.Parameters.AddWithValue("@userId", userId.HasValue ? userId.Value : DBNull.Value);
-        cmd.Parameters.AddWithValue("@action", action);
-        cmd.Parameters.AddWithValue("@details", details);
-        cmd.Parameters.AddWithValue("@createdAt", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        cmd.ExecuteNonQuery();
-    }
-
-    public List<AuditEntry> GetLogs(string? loginFilter = null, DateTime? from = null, DateTime? to = null)
-    {
-        var list = new List<AuditEntry>();
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-
-        var sql = """
-            SELECT a.Id, a.UserId, COALESCE(u.Login, 'система') AS UserLogin,
-                   a.Action, a.Details, a.CreatedAt
-            FROM AuditLog a
-            LEFT JOIN Users u ON u.Id = a.UserId
-            WHERE 1 = 1
-            """;
-
-        if (!string.IsNullOrWhiteSpace(loginFilter))
+        public void Log(int? ignoredUserId, string action, string? details = null)
         {
-            sql += " AND LOWER(COALESCE(u.Login, '')) LIKE @login";
-            cmd.Parameters.AddWithValue("@login", $"%{loginFilter.Trim().ToLowerInvariant()}%");
+            string role = CurrentSession.CurrentUser?.RoleDisplayName ?? "Система";
+            Log(role, action, details);
         }
 
-        if (from.HasValue)
+        public void Log(string actorRole, string action, string? details = null)
         {
-            sql += " AND a.CreatedAt >= @from";
-            cmd.Parameters.AddWithValue("@from", from.Value.Date.ToString("yyyy-MM-dd 00:00:00"));
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = @"
+                INSERT INTO dbo.AuditLog (ActorRole, Action, Details)
+                VALUES (@ActorRole, @Action, @Details);";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@ActorRole",
+                string.IsNullOrWhiteSpace(actorRole) ? "Система" : actorRole.Trim());
+            cmd.Parameters.AddWithValue("@Action", action.Trim());
+            cmd.Parameters.AddWithValue("@Details",
+                string.IsNullOrWhiteSpace(details) ? DBNull.Value : details.Trim());
+            cmd.ExecuteNonQuery();
         }
 
-        if (to.HasValue)
+        public List<AuditEntry> GetEntries(string? roleFilter = null, int limit = 500)
         {
-            sql += " AND a.CreatedAt <= @to";
-            cmd.Parameters.AddWithValue("@to", to.Value.Date.ToString("yyyy-MM-dd 23:59:59"));
-        }
+            var list = new List<AuditEntry>();
+            using var conn = DatabaseHelper.GetConnection();
 
-        sql += " ORDER BY a.Id DESC LIMIT 500;";
-        cmd.CommandText = sql;
+            var sql = @"
+                SELECT TOP (@Limit) Id, ActorRole, Action, Details, CreatedAt
+                FROM dbo.AuditLog
+                WHERE 1 = 1";
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            list.Add(new AuditEntry
+            using var cmd = new SqlCommand();
+            cmd.Connection = conn;
+            cmd.Parameters.AddWithValue("@Limit", limit);
+
+            if (!string.IsNullOrWhiteSpace(roleFilter))
             {
-                Id = reader.GetInt32(0),
-                UserId = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                UserLogin = reader.GetString(2),
-                Action = reader.GetString(3),
-                Details = reader.GetString(4),
-                CreatedAt = DateTime.ParseExact(reader.GetString(5), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-            });
-        }
+                sql += " AND (ActorRole LIKE @Filter OR Action LIKE @Filter OR ISNULL(Details, N'') LIKE @Filter)";
+                cmd.Parameters.AddWithValue("@Filter", $"%{roleFilter.Trim()}%");
+            }
 
-        return list;
+            sql += " ORDER BY CreatedAt DESC, Id DESC;";
+            cmd.CommandText = sql;
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new AuditEntry
+                {
+                    Id = reader.GetInt32(0),
+                    ActorRole = reader.GetString(1),
+                    Action = reader.GetString(2),
+                    Details = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    CreatedAt = reader.GetDateTime(4)
+                });
+            }
+            return list;
+        }
     }
 }

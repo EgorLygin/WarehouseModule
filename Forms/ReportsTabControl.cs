@@ -1,341 +1,505 @@
-﻿using System.Data;
+﻿using System.Globalization;
 using WarehouseModule.Data;
+using WarehouseModule.Models;
 using WarehouseModule.Services;
 using WarehouseModule.Utils;
 
-namespace WarehouseModule.Forms;
-
-public class ReportsTabControl : UserControl
+namespace WarehouseModule.Forms
 {
-    private readonly CatalogRepository _catalogRepo = new();
-    private readonly OperationRepository _operationRepo = new();
-    private readonly AuditRepository _auditRepo = new();
-
-    private readonly ComboBox _cmbReportType;
-    private readonly Label _lblFrom;
-    private readonly DateTimePicker _dtpFrom;
-    private readonly Label _lblTo;
-    private readonly DateTimePicker _dtpTo;
-    private readonly DataGridView _grid;
-    private readonly Label _lblSummary;
-
-    public ReportsTabControl()
+    public class ReportsTabControl : UserControl
     {
-        Dock = DockStyle.Fill;
+        private readonly CatalogRepository _catalogRepo = new();
+        private readonly OperationRepository _operationRepo = new();
+        private readonly AuditRepository _auditRepo = new();
 
-        var topPanel = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            WrapContents = true,
-            Padding = new Padding(8, 8, 8, 6)
-        };
+        private readonly ComboBox _cmbReportType = new();
+        private readonly Label _lblFrom = new();
+        private readonly DateTimePicker _dtpFrom = new();
+        private readonly Label _lblTo = new();
+        private readonly DateTimePicker _dtpTo = new();
 
-        var lblReport = new Label { Text = "Вид отчёта:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _cmbReportType = new ComboBox
+        private readonly Button _btnBuild = new();
+        private readonly Button _btnPrintReport = new();
+        private readonly Button _btnExportCsv = new();
+        private readonly Button _btnExportXlsx = new();
+        private readonly Button _btnExportPdf = new();
+        private readonly Button _btnPurchaseRequest = new();
+        private readonly ContextMenuStrip _purchaseMenu = new();
+
+        private readonly DataGridView _grid = new();
+        private readonly Label _lblSummary = new();
+
+        private string _currentTitle = "Отчёт";
+        private string _currentSubtitle = string.Empty;
+        private string _currentFilePrefix = "Sklad_Otchet";
+
+        public ReportsTabControl()
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 270,
-            Margin = new Padding(0, 2, 12, 2)
-        };
-        _cmbReportType.Items.AddRange(new object[]
-        {
-            "Ведомость текущих остатков",
-            "Список товаров к закупке (ниже минимума)",
-            "Оборот товаров за период"
-        });
-        _cmbReportType.SelectedIndex = 0;
-        _cmbReportType.SelectedIndexChanged += (_, _) =>
-        {
-            TogglePeriodControls();
+            Dock = DockStyle.Fill;
+            BuildUi();
             GenerateReport();
-        };
-
-        _lblFrom = new Label { Text = "С:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _dtpFrom = new DateTimePicker
-        {
-            Format = DateTimePickerFormat.Short,
-            Width = 115,
-            Value = DateTime.Today.AddMonths(-1),
-            Margin = new Padding(0, 2, 10, 2)
-        };
-
-        _lblTo = new Label { Text = "По:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _dtpTo = new DateTimePicker
-        {
-            Format = DateTimePickerFormat.Short,
-            Width = 115,
-            Value = DateTime.Today,
-            Margin = new Padding(0, 2, 12, 2)
-        };
-
-        var btnBuild = new Button
-        {
-            Text = "Сформировать",
-            AutoSize = true,
-            MinimumSize = new Size(115, 28),
-            Margin = new Padding(0, 1, 8, 1)
-        };
-        btnBuild.Click += (_, _) => GenerateReport();
-
-        var btnExport = new Button
-        {
-            Text = "Экспорт в CSV (Excel)",
-            AutoSize = true,
-            MinimumSize = new Size(155, 28),
-            BackColor = Color.FromArgb(226, 245, 233),
-            UseVisualStyleBackColor = false,
-            Margin = new Padding(0, 1, 0, 1)
-        };
-        btnExport.Click += BtnExport_Click;
-
-        topPanel.Controls.AddRange(new Control[]
-        {
-            lblReport, _cmbReportType, _lblFrom, _dtpFrom, _lblTo, _dtpTo, btnBuild, btnExport
-        });
-
-        _grid = new DataGridView
-        {
-            Dock = DockStyle.Fill,
-            ReadOnly = true,
-            AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false,
-            AllowUserToResizeRows = false,
-            MultiSelect = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            RowHeadersVisible = false,
-            BackgroundColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
-        };
-
-        var summaryPanel = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 32,
-            BackColor = Color.FromArgb(245, 245, 245),
-            Padding = new Padding(10, 6, 10, 6)
-        };
-
-        _lblSummary = new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        summaryPanel.Controls.Add(_lblSummary);
-
-        Controls.Add(_grid);
-        Controls.Add(topPanel);
-        Controls.Add(summaryPanel);
-
-        TogglePeriodControls();
-        GenerateReport();
-    }
-
-    private void TogglePeriodControls()
-    {
-        bool showPeriod = _cmbReportType.SelectedIndex == 2;
-        _lblFrom.Visible = showPeriod;
-        _dtpFrom.Visible = showPeriod;
-        _lblTo.Visible = showPeriod;
-        _dtpTo.Visible = showPeriod;
-    }
-
-    public void GenerateReport()
-    {
-        bool isAdmin = CurrentSession.IsAdmin;
-
-        switch (_cmbReportType.SelectedIndex)
-        {
-            case 0:
-                BuildStockBalanceReport(isAdmin);
-                break;
-            case 1:
-                BuildProcurementReport(isAdmin);
-                break;
-            case 2:
-                BuildTurnoverReport(isAdmin);
-                break;
-        }
-    }
-
-    private void BuildStockBalanceReport(bool isAdmin)
-    {
-        var products = _catalogRepo.GetProducts();
-        var dt = new DataTable();
-        dt.Columns.Add("Артикул");
-        dt.Columns.Add("Наименование");
-        dt.Columns.Add("Категория");
-        dt.Columns.Add("Остаток", typeof(int));
-        dt.Columns.Add("Ед.");
-        dt.Columns.Add("Ячейка");
-        if (isAdmin)
-        {
-            dt.Columns.Add("Цена, ₽", typeof(decimal));
-            dt.Columns.Add("Сумма, ₽", typeof(decimal));
         }
 
-        foreach (var p in products)
+        private bool IsPeriodReport => _cmbReportType.SelectedIndex >= 2;
+        private string CurrentActorRole => CurrentSession.CurrentUser?.RoleDisplayName ?? "Пользователь";
+
+        private void BuildUi()
         {
-            if (isAdmin)
-                dt.Rows.Add(p.Sku, p.Name, p.CategoryName, p.Quantity, p.Unit, p.Location, p.Price, p.TotalValue);
-            else
-                dt.Rows.Add(p.Sku, p.Name, p.CategoryName, p.Quantity, p.Unit, p.Location);
-        }
-
-        _grid.DataSource = dt;
-        FormatNumericColumns();
-
-        int totalUnits = products.Sum(p => p.Quantity);
-        decimal totalSum = products.Sum(p => p.TotalValue);
-
-        _lblSummary.Text = isAdmin
-            ? $"Позиций в ведомости: {products.Count}   |   Всего единиц: {totalUnits}   |   Общая стоимость склада: {totalSum:N2} ₽"
-            : $"Позиций в ведомости: {products.Count}   |   Всего единиц на складе: {totalUnits}";
-    }
-
-    private void BuildProcurementReport(bool isAdmin)
-    {
-        var lowProducts = _catalogRepo.GetProducts(onlyLowStock: true);
-        var dt = new DataTable();
-        dt.Columns.Add("Артикул");
-        dt.Columns.Add("Наименование");
-        dt.Columns.Add("Категория");
-        dt.Columns.Add("Текущий остаток", typeof(int));
-        dt.Columns.Add("Мин. порог", typeof(int));
-        dt.Columns.Add("Рекомендуемо докупить", typeof(int));
-        if (isAdmin)
-            dt.Columns.Add("Ориентировочная сумма, ₽", typeof(decimal));
-
-        int totalToBuy = 0;
-        decimal estimatedCost = 0;
-
-        foreach (var p in lowProducts)
-        {
-            int toBuy = Math.Max(1, p.MinQuantity * 2 - p.Quantity);
-            decimal cost = toBuy * p.Price;
-            totalToBuy += toBuy;
-            estimatedCost += cost;
-
-            if (isAdmin)
-                dt.Rows.Add(p.Sku, p.Name, p.CategoryName, p.Quantity, p.MinQuantity, toBuy, cost);
-            else
-                dt.Rows.Add(p.Sku, p.Name, p.CategoryName, p.Quantity, p.MinQuantity, toBuy);
-        }
-
-        _grid.DataSource = dt;
-        FormatNumericColumns();
-
-        _lblSummary.Text = isAdmin
-            ? $"Позиций к закупке: {lowProducts.Count}   |   Рекомендуемо закупить: {totalToBuy} ед.   |   Бюджет закупки: {estimatedCost:N2} ₽"
-            : $"Позиций к закупке: {lowProducts.Count}   |   Рекомендуемо закупить: {totalToBuy} ед.";
-    }
-
-    private void BuildTurnoverReport(bool isAdmin)
-    {
-        if (_dtpFrom.Value.Date > _dtpTo.Value.Date)
-        {
-            MessageBox.Show("Начальная дата не может быть больше конечной.", "Период отчёта", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        var ops = _operationRepo.GetOperations(_dtpFrom.Value.Date, _dtpTo.Value.Date);
-        var grouped = ops
-            .GroupBy(o => new { o.ProductSku, o.ProductName })
-            .OrderBy(g => g.Key.ProductName)
-            .ToList();
-
-        var dt = new DataTable();
-        dt.Columns.Add("Артикул");
-        dt.Columns.Add("Наименование");
-        dt.Columns.Add("Приход, ед.", typeof(int));
-        dt.Columns.Add("Расход, ед.", typeof(int));
-        dt.Columns.Add("Списание, ед.", typeof(int));
-        if (isAdmin)
-        {
-            dt.Columns.Add("Сумма прихода, ₽", typeof(decimal));
-            dt.Columns.Add("Сумма расхода, ₽", typeof(decimal));
-        }
-
-        decimal sumInAll = 0;
-        decimal sumOutAll = 0;
-
-        foreach (var g in grouped)
-        {
-            int inQty = g.Where(x => x.OperationType == "Приход").Sum(x => x.QuantityDelta);
-            int outQty = g.Where(x => x.OperationType == "Расход").Sum(x => -x.QuantityDelta);
-            int writeOffQty = g.Where(x => x.OperationType == "Списание").Sum(x => -x.QuantityDelta);
-
-            decimal inSum = g.Where(x => x.OperationType == "Приход").Sum(x => x.QuantityDelta * x.UnitPrice);
-            decimal outSum = g.Where(x => x.OperationType != "Приход").Sum(x => -x.QuantityDelta * x.UnitPrice);
-            sumInAll += inSum;
-            sumOutAll += outSum;
-
-            if (isAdmin)
-                dt.Rows.Add(g.Key.ProductSku, g.Key.ProductName, inQty, outQty, writeOffQty, inSum, outSum);
-            else
-                dt.Rows.Add(g.Key.ProductSku, g.Key.ProductName, inQty, outQty, writeOffQty);
-        }
-
-        _grid.DataSource = dt;
-        FormatNumericColumns();
-
-        _lblSummary.Text = isAdmin
-            ? $"Позиций в обороте: {grouped.Count}   |   Приход: {sumInAll:N2} ₽   |   Расход/списание: {sumOutAll:N2} ₽"
-            : $"Позиций в обороте за период: {grouped.Count}   |   Всего операций: {ops.Count}";
-    }
-
-    private void FormatNumericColumns()
-    {
-        foreach (DataGridViewColumn col in _grid.Columns)
-        {
-            if (col.ValueType == typeof(decimal))
+            var root = new TableLayoutPanel
             {
-                col.DefaultCellStyle.Format = "N2";
-                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                Dock = DockStyle.Fill,
+                RowCount = 3,
+                ColumnCount = 1,
+                Padding = new Padding(10)
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var topPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0, 0, 0, 8)
+            };
+
+            _cmbReportType.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbReportType.Width = 260;
+            _cmbReportType.Items.AddRange(
+            [
+                "Ведомость текущих остатков",
+                "Список товаров к дозакупке",
+                "Оборот за период (все операции)",
+                "Отчёт по приходам за период",
+                "Отчёт по расходам за период",
+                "Отчёт по списаниям за период"
+            ]);
+            _cmbReportType.SelectedIndex = 0;
+            _cmbReportType.SelectedIndexChanged += (_, _) =>
+            {
+                UpdatePeriodControls();
+                GenerateReport();
+            };
+
+            _lblFrom.Text = "С:";
+            _lblFrom.AutoSize = true;
+            _lblFrom.Padding = new Padding(8, 6, 2, 0);
+
+            _dtpFrom.Format = DateTimePickerFormat.Short;
+            _dtpFrom.Width = 110;
+            _dtpFrom.Value = DateTime.Today.AddMonths(-1);
+
+            _lblTo.Text = "По:";
+            _lblTo.AutoSize = true;
+            _lblTo.Padding = new Padding(6, 6, 2, 0);
+
+            _dtpTo.Format = DateTimePickerFormat.Short;
+            _dtpTo.Width = 110;
+            _dtpTo.Value = DateTime.Today;
+
+            _btnBuild.Text = "Сформировать";
+            _btnBuild.AutoSize = true;
+            _btnBuild.Padding = new Padding(8, 3, 8, 3);
+            _btnBuild.Click += (_, _) => GenerateReport();
+
+            _btnPrintReport.Text = "Печать отчёта";
+            _btnPrintReport.AutoSize = true;
+            _btnPrintReport.Padding = new Padding(8, 3, 8, 3);
+            _btnPrintReport.BackColor = Color.FromArgb(227, 238, 255);
+            _btnPrintReport.Click += BtnPrintReport_Click;
+
+            _btnExportCsv.Text = "CSV";
+            _btnExportCsv.AutoSize = true;
+            _btnExportCsv.Padding = new Padding(8, 3, 8, 3);
+            _btnExportCsv.BackColor = Color.AliceBlue;
+            _btnExportCsv.Click += (_, _) => ExportReport("csv");
+
+            _btnExportXlsx.Text = "Excel (.xlsx)";
+            _btnExportXlsx.AutoSize = true;
+            _btnExportXlsx.Padding = new Padding(8, 3, 8, 3);
+            _btnExportXlsx.BackColor = Color.Honeydew;
+            _btnExportXlsx.Click += (_, _) => ExportReport("xlsx");
+
+            _btnExportPdf.Text = "PDF (.pdf)";
+            _btnExportPdf.AutoSize = true;
+            _btnExportPdf.Padding = new Padding(8, 3, 8, 3);
+            _btnExportPdf.BackColor = Color.MistyRose;
+            _btnExportPdf.Click += (_, _) => ExportReport("pdf");
+
+            _purchaseMenu.Items.Add("Предпросмотр и печать заявки", null, (_, _) => HandlePurchaseRequest(asPdf: false));
+            _purchaseMenu.Items.Add("Сохранить заявку в PDF (.pdf)", null, (_, _) => HandlePurchaseRequest(asPdf: true));
+
+            _btnPurchaseRequest.Text = "Заявка на закупку ▾";
+            _btnPurchaseRequest.AutoSize = true;
+            _btnPurchaseRequest.Padding = new Padding(8, 3, 8, 3);
+            _btnPurchaseRequest.BackColor = Color.FromArgb(255, 246, 214);
+            _btnPurchaseRequest.Click += (_, _) =>
+                _purchaseMenu.Show(_btnPurchaseRequest, new Point(0, _btnPurchaseRequest.Height));
+
+            topPanel.Controls.AddRange(
+            [
+                new Label { Text = "Вид отчёта:", AutoSize = true, Padding = new Padding(0, 6, 4, 0) },
+                _cmbReportType,
+                _lblFrom, _dtpFrom,
+                _lblTo, _dtpTo,
+                _btnBuild,
+                _btnPrintReport,
+                _btnExportCsv,
+                _btnExportXlsx,
+                _btnExportPdf,
+                _btnPurchaseRequest
+            ]);
+
+            _grid.Dock = DockStyle.Fill;
+            _grid.ReadOnly = true;
+            _grid.AllowUserToAddRows = false;
+            _grid.AllowUserToDeleteRows = false;
+            _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            _grid.MultiSelect = false;
+            _grid.AutoGenerateColumns = false;
+            _grid.RowHeadersVisible = false;
+            _grid.BackgroundColor = SystemColors.Window;
+            _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+
+            _lblSummary.Dock = DockStyle.Fill;
+            _lblSummary.AutoSize = true;
+            _lblSummary.Font = new Font(Font, FontStyle.Bold);
+            _lblSummary.Padding = new Padding(0, 8, 0, 0);
+
+            root.Controls.Add(topPanel, 0, 0);
+            root.Controls.Add(_grid, 0, 1);
+            root.Controls.Add(_lblSummary, 0, 2);
+            Controls.Add(root);
+
+            UpdatePeriodControls();
+        }
+
+        private void UpdatePeriodControls()
+        {
+            bool showPeriod = IsPeriodReport;
+            _lblFrom.Enabled = showPeriod;
+            _dtpFrom.Enabled = showPeriod;
+            _lblTo.Enabled = showPeriod;
+            _dtpTo.Enabled = showPeriod;
+        }
+
+        public void LoadReport() => GenerateReport();
+        public void RefreshReport() => GenerateReport();
+
+        public void GenerateReport()
+        {
+            bool showMoney = CurrentSession.IsAdmin;
+            var culture = CultureInfo.GetCultureInfo("ru-RU");
+            string generatedAt = $"Сформирован: {DateTime.Now.ToString("dd.MM.yyyy HH:mm", culture)}   |   Роль: {CurrentActorRole}";
+
+            _grid.Columns.Clear();
+            _grid.Rows.Clear();
+
+            int reportIdx = _cmbReportType.SelectedIndex;
+
+            if (reportIdx == 0)
+            {
+                BuildStockBalancesReport(showMoney, culture, generatedAt);
             }
-            else if (col.ValueType == typeof(int))
+            else if (reportIdx == 1)
             {
-                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                BuildLowStockReport(showMoney, culture, generatedAt);
+            }
+            else
+            {
+                DateTime from = _dtpFrom.Value.Date;
+                DateTime to = _dtpTo.Value.Date;
+                if (from > to)
+                {
+                    MessageBox.Show("Дата начала периода не может быть позже даты окончания.", "Проверка периода",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                string? opFilter = reportIdx switch
+                {
+                    3 => "Приход",
+                    4 => "Расход",
+                    5 => "Списание",
+                    _ => "Все"
+                };
+
+                BuildOperationsReport(opFilter, from, to, showMoney, culture, generatedAt);
             }
         }
-    }
 
-    private void BtnExport_Click(object? sender, EventArgs e)
-    {
-        if (_grid.Rows.Count == 0)
+        private void BuildStockBalancesReport(bool showMoney, CultureInfo culture, string generatedAt)
         {
-            MessageBox.Show("В отчёте нет данных для экспорта.", "Экспорт CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            _currentTitle = "Ведомость текущих остатков на складе";
+            _currentSubtitle = generatedAt;
+            _currentFilePrefix = "Sklad_Ostatki";
+
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "Артикул", FillWeight = 90 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Наименование", FillWeight = 210 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Category", HeaderText = "Категория", FillWeight = 140 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Quantity", HeaderText = "Остаток", FillWeight = 75 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Unit", HeaderText = "Ед.", FillWeight = 55 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Location", HeaderText = "Ячейка", FillWeight = 100 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Price", HeaderText = "Цена, ₽", FillWeight = 95, Visible = showMoney });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = "Сумма, ₽", FillWeight = 110, Visible = showMoney });
+
+            List<Product> products = _catalogRepo.GetProducts();
+            int totalQty = 0;
+            decimal totalSum = 0;
+
+            foreach (Product p in products)
+            {
+                decimal rowSum = p.Price * p.Quantity;
+                totalQty += p.Quantity;
+                totalSum += rowSum;
+
+                int idx = _grid.Rows.Add(
+                    p.Sku, p.Name, p.CategoryName, p.Quantity, p.Unit, p.Location,
+                    p.Price.ToString("N2", culture),
+                    rowSum.ToString("N2", culture));
+
+                if (p.Quantity == 0)
+                    _grid.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(255, 224, 224);
+                else if (p.Quantity <= p.MinQuantity)
+                    _grid.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(255, 249, 214);
+            }
+
+            _lblSummary.Text = showMoney
+                ? $"Позиций в ведомости: {products.Count}  |  Всего единиц: {totalQty}  |  Общая стоимость склада: {totalSum.ToString("N2", culture)} ₽"
+                : $"Позиций в ведомости: {products.Count}  |  Всего единиц: {totalQty}";
         }
 
-        string safeName = _cmbReportType.SelectedIndex switch
+        private void BuildLowStockReport(bool showMoney, CultureInfo culture, string generatedAt)
         {
-            0 => "Ostatki",
-            1 => "Zakupka",
-            _ => "Oborot"
-        };
+            _currentTitle = "Список товаров с критическим остатком (к дозакупке)";
+            _currentSubtitle = generatedAt;
+            _currentFilePrefix = "Sklad_Dozakupka";
 
-        using var sfd = new SaveFileDialog
-        {
-            Title = "Сохранить отчёт в CSV",
-            Filter = "CSV-файлы (Excel) (*.csv)|*.csv",
-            FileName = $"Sklad_{safeName}_{DateTime.Now:yyyyMMdd_HHmm}.csv"
-        };
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "Артикул", FillWeight = 90 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Наименование", FillWeight = 210 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Category", HeaderText = "Категория", FillWeight = 140 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Quantity", HeaderText = "Остаток", FillWeight = 75 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "MinQty", HeaderText = "Мин. порог", FillWeight = 80 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ToOrder", HeaderText = "К заказу", FillWeight = 80 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Price", HeaderText = "Цена, ₽", FillWeight = 95, Visible = showMoney });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "OrderCost", HeaderText = "Ориент. сумма, ₽", FillWeight = 115, Visible = showMoney });
 
-        if (sfd.ShowDialog(this) != DialogResult.OK)
-            return;
+            List<Product> lowProducts = _catalogRepo.GetProducts(onlyLowStock: true);
+            int totalOrderQty = 0;
+            decimal totalOrderSum = 0;
 
-        try
-        {
-            CsvExportService.ExportDataGridView(_grid, sfd.FileName);
-            _auditRepo.Log(CurrentSession.CurrentUser?.Id, "Экспорт отчёта", $"{_cmbReportType.SelectedItem} -> {Path.GetFileName(sfd.FileName)}");
-            MessageBox.Show($"Отчёт успешно сохранён:\n{sfd.FileName}", "Экспорт завершён", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            foreach (Product p in lowProducts)
+            {
+                int toOrder = Math.Max(1, 2 * p.MinQuantity - p.Quantity);
+                decimal orderCost = toOrder * p.Price;
+                totalOrderQty += toOrder;
+                totalOrderSum += orderCost;
+
+                _grid.Rows.Add(
+                    p.Sku, p.Name, p.CategoryName, p.Quantity, p.MinQuantity, toOrder,
+                    p.Price.ToString("N2", culture),
+                    orderCost.ToString("N2", culture));
+            }
+
+            _lblSummary.Text = showMoney
+                ? $"Критических позиций: {lowProducts.Count}  |  Рекомендуется заказать: {totalOrderQty} ед.  |  Ориентировочная сумма: {totalOrderSum.ToString("N2", culture)} ₽"
+                : $"Критических позиций: {lowProducts.Count}  |  Рекомендуется заказать: {totalOrderQty} ед.";
         }
-        catch (Exception ex)
+
+        private void BuildOperationsReport(string? opType, DateTime from, DateTime to, bool showMoney, CultureInfo culture, string generatedAt)
         {
-            MessageBox.Show($"Ошибка сохранения файла:\n{ex.Message}", "Ошибка экспорта", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            string periodText = $"Период: с {from:dd.MM.yyyy} по {to:dd.MM.yyyy}";
+            (_currentTitle, _currentFilePrefix) = opType switch
+            {
+                "Приход" => ("Отчёт по приходам товаров", "Sklad_Prihody"),
+                "Расход" => ("Отчёт по расходам (отгрузкам) товаров", "Sklad_Rashody"),
+                "Списание" => ("Отчёт по списаниям товаров", "Sklad_Spisaniya"),
+                _ => ("Отчёт по обороту склада (все операции)", "Sklad_Oborot")
+            };
+            _currentSubtitle = $"{periodText}   |   {generatedAt}";
+
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", HeaderText = "№", FillWeight = 50 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "CreatedAt", HeaderText = "Дата и время", FillWeight = 125 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "OperationType", HeaderText = "Тип", FillWeight = 85 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "Артикул", FillWeight = 85 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ProductName", HeaderText = "Товар", FillWeight = 185 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Qty", HeaderText = "Кол-во", FillWeight = 75 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "UnitPrice", HeaderText = "Цена, ₽", FillWeight = 90, Visible = showMoney });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "TotalSum", HeaderText = "Сумма, ₽", FillWeight = 100, Visible = showMoney });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Supplier", HeaderText = "Поставщик", FillWeight = 130 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "OperatorRole", HeaderText = "Роль", FillWeight = 125 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Comment", HeaderText = "Комментарий", FillWeight = 150 });
+
+            List<StockOperation> ops = _operationRepo.GetOperations(from, to, opType);
+            int totalUnits = 0;
+            int totalIn = 0;
+            int totalOut = 0;
+            decimal totalMoney = 0;
+
+            foreach (StockOperation op in ops)
+            {
+                int absQty = Math.Abs(op.QuantityDelta);
+                decimal opSum = absQty * op.UnitPrice;
+                totalUnits += absQty;
+                totalMoney += opSum;
+                if (op.QuantityDelta >= 0) totalIn += op.QuantityDelta;
+                else totalOut += absQty;
+
+                string qtyDisplay = opType == "Все"
+                    ? (op.QuantityDelta >= 0 ? $"+{op.QuantityDelta}" : op.QuantityDelta.ToString())
+                    : absQty.ToString();
+
+                int idx = _grid.Rows.Add(
+                    op.Id,
+                    op.CreatedAt.ToString("dd.MM.yyyy HH:mm:ss", culture),
+                    op.OperationType,
+                    op.ProductSku,
+                    op.ProductName,
+                    qtyDisplay,
+                    op.UnitPrice.ToString("N2", culture),
+                    opSum.ToString("N2", culture),
+                    string.IsNullOrWhiteSpace(op.SupplierName) ? "—" : op.SupplierName,
+                    op.OperatorRole,
+                    op.Comment);
+
+                if (op.OperationType == "Списание")
+                    _grid.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(255, 232, 232);
+                else if (op.OperationType == "Расход")
+                    _grid.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(255, 248, 235);
+            }
+
+            if (opType == "Все")
+            {
+                _lblSummary.Text = showMoney
+                    ? $"Операций: {ops.Count}  |  Приход: +{totalIn} ед.  |  Расход/списание: −{totalOut} ед.  |  Общий оборот: {totalMoney.ToString("N2", culture)} ₽"
+                    : $"Операций: {ops.Count}  |  Приход: +{totalIn} ед.  |  Расход/списание: −{totalOut} ед.";
+            }
+            else
+            {
+                _lblSummary.Text = showMoney
+                    ? $"Операций ({opType}): {ops.Count}  |  Всего единиц: {totalUnits}  |  Общая сумма: {totalMoney.ToString("N2", culture)} ₽"
+                    : $"Операций ({opType}): {ops.Count}  |  Всего единиц: {totalUnits}";
+            }
+        }
+
+        private void BtnPrintReport_Click(object? sender, EventArgs e)
+        {
+            if (_grid.Rows.Count == 0)
+            {
+                MessageBox.Show("В текущем отчёте нет данных для печати.", "Печать отчёта",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            try
+            {
+                PrintService.PrintDataGridView(_grid, _currentTitle, _currentSubtitle, _lblSummary.Text, landscape: true);
+                _auditRepo.Log(CurrentActorRole, "Печать отчёта", $"Отправлен на предпросмотр/печать отчёт «{_currentTitle}»");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось подготовить отчёт к печати:\n{ex.Message}", "Ошибка печати",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void HandlePurchaseRequest(bool asPdf)
+        {
+            List<Product> lowProducts = _catalogRepo.GetProducts(onlyLowStock: true);
+            if (lowProducts.Count == 0)
+            {
+                MessageBox.Show("Товаров с критическим остатком не обнаружено — заявка на закупку не требуется.",
+                    "Заявка на закупку", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            bool showMoney = CurrentSession.IsAdmin;
+
+            try
+            {
+                if (!asPdf)
+                {
+                    PrintService.PrintPurchaseRequest(lowProducts, CurrentActorRole, showMoney);
+                    _auditRepo.Log(CurrentActorRole, "Печать заявки на закупку",
+                        $"Сформирована печатная заявка на закупку ({lowProducts.Count} поз.)");
+                }
+                else
+                {
+                    using var dlg = new SaveFileDialog
+                    {
+                        Filter = "Документ PDF (*.pdf)|*.pdf",
+                        FileName = $"Zayavka_Zakupka_{DateTime.Now:yyyyMMdd_HHmm}.pdf"
+                    };
+
+                    if (dlg.ShowDialog() == DialogResult.OK)
+                    {
+                        PrintService.ExportPurchaseRequestToPdf(lowProducts, CurrentActorRole, showMoney, dlg.FileName);
+                        _auditRepo.Log(CurrentActorRole, "Экспорт заявки на закупку (PDF)",
+                            $"Заявка ({lowProducts.Count} поз.) сохранена в файл: {Path.GetFileName(dlg.FileName)}");
+
+                        MessageBox.Show($"Заявка на закупку сохранена в PDF:\n{dlg.FileName}", "Готово",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось сформировать заявку на закупку:\n{ex.Message}", "Ошибка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ExportReport(string format)
+        {
+            if (_grid.Rows.Count == 0)
+            {
+                MessageBox.Show("В текущем отчёте нет данных для экспорта.", "Экспорт отчёта",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            (string filter, string ext, string label) = format switch
+            {
+                "xlsx" => ("Книга Excel (*.xlsx)|*.xlsx", "xlsx", "Excel (XLSX)"),
+                "pdf" => ("Документ PDF (*.pdf)|*.pdf", "pdf", "PDF"),
+                _ => ("Файл CSV (*.csv)|*.csv", "csv", "CSV")
+            };
+
+            using var dlg = new SaveFileDialog
+            {
+                Filter = filter,
+                FileName = $"{_currentFilePrefix}_{DateTime.Now:yyyyMMdd_HHmm}.{ext}"
+            };
+
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+
+            try
+            {
+                switch (format)
+                {
+                    case "xlsx":
+                        ReportExportService.ExportToXlsx(_grid, dlg.FileName, _currentTitle, _currentSubtitle, _lblSummary.Text);
+                        break;
+                    case "pdf":
+                        ReportExportService.ExportToPdf(_grid, dlg.FileName, _currentTitle, _currentSubtitle, _lblSummary.Text);
+                        break;
+                    default:
+                        ReportExportService.ExportToCsv(_grid, dlg.FileName);
+                        break;
+                }
+
+                _auditRepo.Log(CurrentActorRole, $"Экспорт отчёта ({label})",
+                    $"Отчёт «{_currentTitle}» сохранён в файл: {Path.GetFileName(dlg.FileName)}");
+
+                MessageBox.Show($"Отчёт успешно сохранён:\n{dlg.FileName}", "Экспорт завершён",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Не удалось экспортировать отчёт:\n{ex.Message}", "Ошибка экспорта",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }

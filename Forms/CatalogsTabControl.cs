@@ -1,5 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
-using WarehouseModule.Data;
+﻿using WarehouseModule.Data;
 using WarehouseModule.Models;
 using WarehouseModule.Utils;
 
@@ -159,7 +158,7 @@ public class CatalogsTabControl : UserControl
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            catch (InvalidOperationException)
             {
                 MessageBox.Show("Категория с таким названием уже существует.", "Дубликат", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -190,7 +189,7 @@ public class CatalogsTabControl : UserControl
             LoadAll();
             _onCatalogsChanged();
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        catch (InvalidOperationException)
         {
             MessageBox.Show("Нельзя удалить категорию, к которой привязаны товары.", "Ограничение целостности", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -251,7 +250,7 @@ public class CatalogsTabControl : UserControl
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
-            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            catch (InvalidOperationException)
             {
                 MessageBox.Show("Поставщик с таким наименованием уже существует.", "Дубликат", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }

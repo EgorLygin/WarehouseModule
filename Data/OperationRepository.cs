@@ -1,214 +1,340 @@
-﻿using System.Globalization;
+﻿using WarehouseModule.Utils;
+using Microsoft.Data.SqlClient;
 using WarehouseModule.Models;
 
-namespace WarehouseModule.Data;
-
-public class OperationRepository
+namespace WarehouseModule.Data
 {
-    public List<StockOperation> GetOperations(DateTime? from = null, DateTime? to = null, string? operationType = null)
+    public class OperationRepository
     {
-        var list = new List<StockOperation>();
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-
-        var sql = """
-            SELECT o.Id, o.OperationType, o.ProductId, p.Sku, p.Name,
-                   o.SupplierId, COALESCE(s.Name, '—') AS SupplierName,
-                   o.UserId, u.FullName, o.QuantityDelta, o.UnitPrice, o.CreatedAt, o.Comment
-            FROM Operations o
-            INNER JOIN Products p ON p.Id = o.ProductId
-            INNER JOIN Users u ON u.Id = o.UserId
-            LEFT JOIN Suppliers s ON s.Id = o.SupplierId
-            WHERE 1 = 1
-            """;
-
-        if (from.HasValue)
+        public int ExecuteOperation(
+    string operationType,
+    int productId,
+    int quantity,
+    decimal unitPrice,
+    int ignoredUserId,
+    int? supplierId,
+    string? comment)
         {
-            sql += " AND o.CreatedAt >= @from";
-            cmd.Parameters.AddWithValue("@from", from.Value.Date.ToString("yyyy-MM-dd 00:00:00"));
+            string operatorRole = CurrentSession.CurrentUser?.RoleDisplayName ?? "Кладовщик";
+            return ExecuteOperation(operationType, productId, supplierId, operatorRole, quantity, unitPrice, comment);
         }
-
-        if (to.HasValue)
+        public int ExecuteOperation(
+            string operationType,
+            int productId,
+            int? supplierId,
+            string operatorRole,
+            int quantity,
+            decimal unitPrice,
+            string? comment)
         {
-            sql += " AND o.CreatedAt <= @to";
-            cmd.Parameters.AddWithValue("@to", to.Value.Date.ToString("yyyy-MM-dd 23:59:59"));
-        }
+            if (quantity <= 0)
+                throw new ArgumentException("Количество товара должно быть больше нуля.");
 
-        if (!string.IsNullOrWhiteSpace(operationType) && operationType != "Все")
-        {
-            sql += " AND o.OperationType = @opType";
-            cmd.Parameters.AddWithValue("@opType", operationType);
-        }
+            if (unitPrice < 0)
+                throw new ArgumentException("Цена не может быть отрицательной.");
 
-        sql += " ORDER BY o.Id DESC;";
-        cmd.CommandText = sql;
+            int delta = operationType == "Приход" ? quantity : -quantity;
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            list.Add(new StockOperation
+            using var conn = DatabaseHelper.GetConnection();
+            using var tx = conn.BeginTransaction();
+
+            try
             {
-                Id = reader.GetInt32(0),
-                OperationType = reader.GetString(1),
-                ProductId = reader.GetInt32(2),
-                ProductSku = reader.GetString(3),
-                ProductName = reader.GetString(4),
-                SupplierId = reader.IsDBNull(5) ? null : reader.GetInt32(5),
-                SupplierName = reader.GetString(6),
-                UserId = reader.GetInt32(7),
-                UserFullName = reader.GetString(8),
-                QuantityDelta = reader.GetInt32(9),
-                UnitPrice = reader.GetDecimal(10),
-                CreatedAt = DateTime.ParseExact(reader.GetString(11), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                Comment = reader.GetString(12)
-            });
+                // 1. Блокируем строку товара на время транзакции и проверяем остаток
+                const string selectSql = @"
+                    SELECT Name, Quantity
+                    FROM dbo.Products WITH (UPDLOCK, ROWLOCK)
+                    WHERE Id = @ProductId;";
+
+                string productName;
+                int currentQty;
+
+                using (var selectCmd = new SqlCommand(selectSql, conn, tx))
+                {
+                    selectCmd.Parameters.AddWithValue("@ProductId", productId);
+                    using var reader = selectCmd.ExecuteReader();
+                    if (!reader.Read())
+                        throw new InvalidOperationException("Выбранный товар не найден в базе данных.");
+
+                    productName = reader.GetString(0);
+                    currentQty = reader.GetInt32(1);
+                }
+
+                if (currentQty + delta < 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Недостаточно товара «{productName}» на складе.\nДоступно: {currentQty}, запрошено: {quantity}.");
+                }
+
+                // 2. Обновляем остаток товара
+                const string updateSql = @"
+                    UPDATE dbo.Products
+                    SET Quantity = Quantity + @Delta
+                    WHERE Id = @ProductId;";
+
+                using (var updateCmd = new SqlCommand(updateSql, conn, tx))
+                {
+                    updateCmd.Parameters.AddWithValue("@Delta", delta);
+                    updateCmd.Parameters.AddWithValue("@ProductId", productId);
+                    updateCmd.ExecuteNonQuery();
+                }
+
+                // 3. Добавляем запись в журнал операций (без FK на Users — только OperatorRole)
+                const string insertSql = @"
+                    INSERT INTO dbo.Operations
+                        (OperationType, ProductId, SupplierId, OperatorRole, QuantityDelta, UnitPrice, Comment)
+                    VALUES
+                        (@OperationType, @ProductId, @SupplierId, @OperatorRole, @QuantityDelta, @UnitPrice, @Comment);
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+                int operationId;
+                using (var insertCmd = new SqlCommand(insertSql, conn, tx))
+                {
+                    insertCmd.Parameters.AddWithValue("@OperationType", operationType);
+                    insertCmd.Parameters.AddWithValue("@ProductId", productId);
+                    insertCmd.Parameters.AddWithValue("@SupplierId",
+                        supplierId.HasValue && supplierId.Value > 0 ? supplierId.Value : DBNull.Value);
+                    insertCmd.Parameters.AddWithValue("@OperatorRole", operatorRole);
+                    insertCmd.Parameters.AddWithValue("@QuantityDelta", delta);
+                    insertCmd.Parameters.AddWithValue("@UnitPrice", unitPrice);
+                    insertCmd.Parameters.AddWithValue("@Comment",
+                        string.IsNullOrWhiteSpace(comment) ? DBNull.Value : comment.Trim());
+
+                    operationId = (int)insertCmd.ExecuteScalar()!;
+                }
+
+                tx.Commit();
+                return operationId;
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
         }
 
-        return list;
-    }
-
-    /// <summary>
-    /// Проводит складскую операцию (Приход / Расход / Списание) атомарно внутри SQL-транзакции.
-    /// </summary>
-    public void ExecuteOperation(
-        string operationType,
-        int productId,
-        int quantity,
-        decimal unitPrice,
-        int userId,
-        int? supplierId = null,
-        string comment = "")
-    {
-        if (quantity <= 0)
-            throw new ArgumentException("Количество должно быть больше нуля.");
-
-        int delta = operationType == "Приход" ? quantity : -quantity;
-
-        using var conn = DatabaseHelper.GetConnection();
-        using var transaction = conn.BeginTransaction();
-
-        // 1. Проверяем текущий остаток товара
-        using (var checkCmd = conn.CreateCommand())
+        public List<StockOperation> GetOperations(
+            DateTime? from = null,
+            DateTime? to = null,
+            string? operationType = null)
         {
-            checkCmd.Transaction = transaction;
-            checkCmd.CommandText = "SELECT Quantity, Name FROM Products WHERE Id = @id;";
-            checkCmd.Parameters.AddWithValue("@id", productId);
+            var list = new List<StockOperation>();
+            using var conn = DatabaseHelper.GetConnection();
 
-            using var reader = checkCmd.ExecuteReader();
-            if (!reader.Read())
-                throw new InvalidOperationException("Товар не найден в базе данных.");
+            var sql = @"
+                SELECT o.Id, o.OperationType, o.ProductId, p.Sku, p.Name,
+                       o.SupplierId, s.Name AS SupplierName,
+                       o.OperatorRole, o.QuantityDelta, o.UnitPrice,
+                       o.CreatedAt, o.Comment,
+                       o.InvoiceId, ISNULL(i.InvoiceNumber, N'') AS InvoiceNumber
+                FROM dbo.Operations o
+                INNER JOIN dbo.Products p ON p.Id = o.ProductId
+                LEFT JOIN dbo.Suppliers s ON s.Id = o.SupplierId
+                LEFT JOIN dbo.Invoices i ON i.Id = o.InvoiceId
+                WHERE 1 = 1";
 
-            int currentQty = reader.GetInt32(0);
-            string productName = reader.GetString(1);
+            using var cmd = new SqlCommand();
+            cmd.Connection = conn;
 
-            if (currentQty + delta < 0)
-                throw new InvalidOperationException(
-                    $"Недостаточно товара «{productName}» на складе. Доступно: {currentQty}, запрошено: {quantity}.");
+            if (from.HasValue)
+            {
+                sql += " AND o.CreatedAt >= @From";
+                cmd.Parameters.AddWithValue("@From", from.Value.Date);
+            }
+
+            if (to.HasValue)
+            {
+                sql += " AND o.CreatedAt < @To";
+                cmd.Parameters.AddWithValue("@To", to.Value.Date.AddDays(1));
+            }
+
+            if (!string.IsNullOrWhiteSpace(operationType) && operationType != "Все")
+            {
+                sql += " AND o.OperationType = @OperationType";
+                cmd.Parameters.AddWithValue("@OperationType", operationType);
+            }
+
+            sql += " ORDER BY o.CreatedAt DESC, o.Id DESC;";
+            cmd.CommandText = sql;
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new StockOperation
+                {
+                    Id = reader.GetInt32(0),
+                    OperationType = reader.GetString(1),
+                    ProductId = reader.GetInt32(2),
+                    ProductSku = reader.GetString(3),
+                    ProductName = reader.GetString(4),
+                    SupplierId = reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                    SupplierName = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    OperatorRole = reader.GetString(7),
+                    QuantityDelta = reader.GetInt32(8),
+                    UnitPrice = reader.GetDecimal(9),
+                    CreatedAt = reader.GetDateTime(10),
+                    Comment = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
+                    InvoiceId = reader.IsDBNull(12) ? null : reader.GetInt32(12),
+                    InvoiceNumber = reader.GetString(13)
+                });
+            }
+            return list;
         }
 
-        // 2. Обновляем остаток в таблице Products
-        using (var updateCmd = conn.CreateCommand())
+        public void CancelOperation(int operationId)
         {
-            updateCmd.Transaction = transaction;
-            updateCmd.CommandText = "UPDATE Products SET Quantity = Quantity + @delta WHERE Id = @id;";
-            updateCmd.Parameters.AddWithValue("@delta", delta);
-            updateCmd.Parameters.AddWithValue("@id", productId);
-            updateCmd.ExecuteNonQuery();
-        }
+            using var conn = DatabaseHelper.GetConnection();
+            using var tx = conn.BeginTransaction();
 
-        // 3. Добавляем запись в журнал Operations
-        using (var insertCmd = conn.CreateCommand())
+            try
+            {
+                const string selectSql = @"
+                    SELECT o.ProductId, o.QuantityDelta, p.Name, p.Quantity
+                    FROM dbo.Operations o
+                    INNER JOIN dbo.Products p WITH (UPDLOCK, ROWLOCK) ON p.Id = o.ProductId
+                    WHERE o.Id = @Id;";
+
+                int productId;
+                int delta;
+                string productName;
+                int currentQty;
+
+                using (var selectCmd = new SqlCommand(selectSql, conn, tx))
+                {
+                    selectCmd.Parameters.AddWithValue("@Id", operationId);
+                    using var reader = selectCmd.ExecuteReader();
+                    if (!reader.Read())
+                        throw new InvalidOperationException("Операция не найдена или уже отменена.");
+
+                    productId = reader.GetInt32(0);
+                    delta = reader.GetInt32(1);
+                    productName = reader.GetString(2);
+                    currentQty = reader.GetInt32(3);
+                }
+
+                // Откат операции: вычитаем ранее применённое изменение
+                if (currentQty - delta < 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Невозможно сторнировать операцию: остаток товара «{productName}» уйдёт в минус.");
+                }
+
+                const string updateSql = @"
+                    UPDATE dbo.Products
+                    SET Quantity = Quantity - @Delta
+                    WHERE Id = @ProductId;";
+
+                using (var updateCmd = new SqlCommand(updateSql, conn, tx))
+                {
+                    updateCmd.Parameters.AddWithValue("@Delta", delta);
+                    updateCmd.Parameters.AddWithValue("@ProductId", productId);
+                    updateCmd.ExecuteNonQuery();
+                }
+
+                const string deleteSql = "DELETE FROM dbo.Operations WHERE Id = @Id;";
+                using (var deleteCmd = new SqlCommand(deleteSql, conn, tx))
+                {
+                    deleteCmd.Parameters.AddWithValue("@Id", operationId);
+                    deleteCmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
+        }
+        public (int AdjustedCount, int SurplusUnits, int ShortageUnits) ApplyInventoryAdjustments(
+            List<(int ProductId, int FactQuantity, decimal UnitPrice)> items,
+            string operatorRole,
+            string baseComment)
         {
-            insertCmd.Transaction = transaction;
-            insertCmd.CommandText = """
-                INSERT INTO Operations (OperationType, ProductId, SupplierId, UserId, QuantityDelta, UnitPrice, CreatedAt, Comment)
-                VALUES (@type, @prodId, @supId, @userId, @delta, @price, @createdAt, @comment);
-                """;
-            insertCmd.Parameters.AddWithValue("@type", operationType);
-            insertCmd.Parameters.AddWithValue("@prodId", productId);
-            insertCmd.Parameters.AddWithValue("@supId", supplierId.HasValue ? supplierId.Value : DBNull.Value);
-            insertCmd.Parameters.AddWithValue("@userId", userId);
-            insertCmd.Parameters.AddWithValue("@delta", delta);
-            insertCmd.Parameters.AddWithValue("@price", unitPrice);
-            insertCmd.Parameters.AddWithValue("@createdAt", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            insertCmd.Parameters.AddWithValue("@comment", comment.Trim());
-            insertCmd.ExecuteNonQuery();
+            if (items == null || items.Count == 0)
+                return (0, 0, 0);
+
+            int adjustedCount = 0;
+            int surplusUnits = 0;
+            int shortageUnits = 0;
+
+            using var conn = DatabaseHelper.GetConnection();
+            using var tx = conn.BeginTransaction();
+
+            try
+            {
+                const string selectSql = @"
+                    SELECT Quantity
+                    FROM dbo.Products WITH (UPDLOCK, ROWLOCK)
+                    WHERE Id = @ProductId;";
+
+                const string updateSql = @"
+                    UPDATE dbo.Products
+                    SET Quantity = @FactQty
+                    WHERE Id = @ProductId;";
+
+                const string insertOpSql = @"
+                    INSERT INTO dbo.Operations
+                        (OperationType, ProductId, SupplierId, OperatorRole, QuantityDelta, UnitPrice, Comment)
+                    VALUES
+                        (@OperationType, @ProductId, NULL, @OperatorRole, @QuantityDelta, @UnitPrice, @Comment);";
+
+                string role = string.IsNullOrWhiteSpace(operatorRole) ? "Администратор" : operatorRole.Trim();
+
+                foreach (var item in items)
+                {
+                    if (item.FactQuantity < 0)
+                        throw new ArgumentException("Фактический остаток не может быть отрицательным.");
+
+                    int currentQty;
+                    using (var selCmd = new SqlCommand(selectSql, conn, tx))
+                    {
+                        selCmd.Parameters.AddWithValue("@ProductId", item.ProductId);
+                        object? result = selCmd.ExecuteScalar();
+                        if (result == null || result == DBNull.Value)
+                            throw new InvalidOperationException($"Товар (ID={item.ProductId}) не найден в базе данных.");
+                        currentQty = Convert.ToInt32(result);
+                    }
+
+                    int delta = item.FactQuantity - currentQty;
+                    if (delta == 0) continue;
+
+                    string opType = delta > 0 ? "Приход" : "Списание";
+                    string opComment = delta > 0
+                        ? $"{baseComment} (излишек)"
+                        : $"{baseComment} (недостача)";
+
+                    using (var updCmd = new SqlCommand(updateSql, conn, tx))
+                    {
+                        updCmd.Parameters.AddWithValue("@FactQty", item.FactQuantity);
+                        updCmd.Parameters.AddWithValue("@ProductId", item.ProductId);
+                        updCmd.ExecuteNonQuery();
+                    }
+
+                    using (var opCmd = new SqlCommand(insertOpSql, conn, tx))
+                    {
+                        opCmd.Parameters.AddWithValue("@OperationType", opType);
+                        opCmd.Parameters.AddWithValue("@ProductId", item.ProductId);
+                        opCmd.Parameters.AddWithValue("@OperatorRole", role);
+                        opCmd.Parameters.AddWithValue("@QuantityDelta", delta);
+                        opCmd.Parameters.AddWithValue("@UnitPrice", item.UnitPrice);
+                        opCmd.Parameters.AddWithValue("@Comment", opComment);
+                        opCmd.ExecuteNonQuery();
+                    }
+
+                    adjustedCount++;
+                    if (delta > 0) surplusUnits += delta;
+                    else shortageUnits += Math.Abs(delta);
+                }
+
+                tx.Commit();
+                return (adjustedCount, surplusUnits, shortageUnits);
+            }
+            catch
+            {
+                tx.Rollback();
+                throw;
+            }
         }
-
-        transaction.Commit();
-    }
-
-    /// <summary>
-    /// Сторно (отмена) операции администратором с обратным пересчётом остатка.
-    /// </summary>
-    public void CancelOperation(int operationId, int adminUserId)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var transaction = conn.BeginTransaction();
-
-        int productId;
-        int oldDelta;
-        string opType;
-
-        using (var getCmd = conn.CreateCommand())
-        {
-            getCmd.Transaction = transaction;
-            getCmd.CommandText = "SELECT ProductId, QuantityDelta, OperationType FROM Operations WHERE Id = @id;";
-            getCmd.Parameters.AddWithValue("@id", operationId);
-
-            using var reader = getCmd.ExecuteReader();
-            if (!reader.Read())
-                throw new InvalidOperationException("Операция не найдена.");
-
-            productId = reader.GetInt32(0);
-            oldDelta = reader.GetInt32(1);
-            opType = reader.GetString(2);
-        }
-
-        int reverseDelta = -oldDelta;
-
-        using (var checkCmd = conn.CreateCommand())
-        {
-            checkCmd.Transaction = transaction;
-            checkCmd.CommandText = "SELECT Quantity FROM Products WHERE Id = @id;";
-            checkCmd.Parameters.AddWithValue("@id", productId);
-            int currentQty = Convert.ToInt32(checkCmd.ExecuteScalar());
-
-            if (currentQty + reverseDelta < 0)
-                throw new InvalidOperationException(
-                    "Невозможно отменить приход: часть этого товара уже была отгружена, остаток станет отрицательным.");
-        }
-
-        using (var updCmd = conn.CreateCommand())
-        {
-            updCmd.Transaction = transaction;
-            updCmd.CommandText = "UPDATE Products SET Quantity = Quantity + @rev WHERE Id = @id;";
-            updCmd.Parameters.AddWithValue("@rev", reverseDelta);
-            updCmd.Parameters.AddWithValue("@id", productId);
-            updCmd.ExecuteNonQuery();
-        }
-
-        using (var delCmd = conn.CreateCommand())
-        {
-            delCmd.Transaction = transaction;
-            delCmd.CommandText = "DELETE FROM Operations WHERE Id = @id;";
-            delCmd.Parameters.AddWithValue("@id", operationId);
-            delCmd.ExecuteNonQuery();
-        }
-
-        using (var auditCmd = conn.CreateCommand())
-        {
-            auditCmd.Transaction = transaction;
-            auditCmd.CommandText = """
-                INSERT INTO AuditLog (UserId, Action, Details, CreatedAt)
-                VALUES (@uid, 'Отмена операции', @details, @now);
-                """;
-            auditCmd.Parameters.AddWithValue("@uid", adminUserId);
-            auditCmd.Parameters.AddWithValue("@details", $"Сторно операции #{operationId} ({opType}, изменение {oldDelta})");
-            auditCmd.Parameters.AddWithValue("@now", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-            auditCmd.ExecuteNonQuery();
-        }
-
-        transaction.Commit();
     }
 }

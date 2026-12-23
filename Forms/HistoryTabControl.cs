@@ -1,272 +1,318 @@
-﻿using WarehouseModule.Data;
+﻿using System.Globalization;
+using WarehouseModule.Data;
 using WarehouseModule.Models;
+using WarehouseModule.Services;
 using WarehouseModule.Utils;
 
-namespace WarehouseModule.Forms;
-
-public class HistoryTabControl : UserControl
+namespace WarehouseModule.Forms
 {
-    private readonly OperationRepository _operationRepo = new();
-    private readonly Action _onDataChanged;
-
-    private readonly DateTimePicker _dtpFrom;
-    private readonly DateTimePicker _dtpTo;
-    private readonly ComboBox _cmbType;
-    private readonly DataGridView _grid;
-    private readonly Label _lblSummary;
-
-    public HistoryTabControl(Action onDataChanged)
+    public class HistoryTabControl : UserControl
     {
-        _onDataChanged = onDataChanged;
-        Dock = DockStyle.Fill;
+        private readonly OperationRepository _operationRepo = new();
+        private readonly InvoiceRepository _invoiceRepo = new();
+        private readonly AuditRepository _auditRepo = new();
+        private readonly Action? _onDataChanged;
 
-        // ===== ПАНЕЛЬ ФИЛЬТРОВ =====
-        var filterPanel = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            WrapContents = true,
-            Padding = new Padding(8, 8, 8, 6)
-        };
+        private readonly DateTimePicker _dtpFrom = new();
+        private readonly DateTimePicker _dtpTo = new();
+        private readonly ComboBox _cmbType = new();
+        private readonly Button _btnShow = new();
+        private readonly Button _btnPrintInvoice = new();
+        private readonly Button _btnPdfInvoice = new();
+        private readonly Button _btnCancelOp = new();
+        private readonly DataGridView _grid = new();
+        private readonly Label _lblSummary = new();
 
-        var lblFrom = new Label { Text = "С:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _dtpFrom = new DateTimePicker
-        {
-            Format = DateTimePickerFormat.Short,
-            Width = 115,
-            Value = DateTime.Today.AddMonths(-1),
-            Margin = new Padding(0, 2, 10, 2)
-        };
+        public event EventHandler? DataChanged;
 
-        var lblTo = new Label { Text = "По:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _dtpTo = new DateTimePicker
+        public HistoryTabControl()
         {
-            Format = DateTimePickerFormat.Short,
-            Width = 115,
-            Value = DateTime.Today,
-            Margin = new Padding(0, 2, 10, 2)
-        };
+            Dock = DockStyle.Fill;
+            BuildUi();
+            LoadHistory();
+        }
 
-        var lblType = new Label { Text = "Тип:", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
-        _cmbType = new ComboBox
+        public HistoryTabControl(Action? onDataChanged) : this()
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 130,
-            Margin = new Padding(0, 2, 10, 2)
-        };
-        _cmbType.Items.AddRange(new object[] { "Все", "Приход", "Расход", "Списание" });
-        _cmbType.SelectedIndex = 0;
+            _onDataChanged = onDataChanged;
+        }
 
-        var btnApply = new Button
-        {
-            Text = "Показать",
-            AutoSize = true,
-            MinimumSize = new Size(95, 28),
-            Margin = new Padding(0, 1, 8, 1)
-        };
-        btnApply.Click += (_, _) => LoadOperations();
+        public void LoadOperations() => LoadHistory();
 
-        filterPanel.Controls.AddRange(new Control[]
+        private void BuildUi()
         {
-            lblFrom, _dtpFrom, lblTo, _dtpTo, lblType, _cmbType, btnApply
-        });
-
-        // Кнопка отмены (сторно) — ТОЛЬКО для администратора
-        if (CurrentSession.IsAdmin)
-        {
-            var sep = new Label { Text = "|", AutoSize = true, Margin = new Padding(4, 6, 8, 0), ForeColor = Color.Gray };
-            var btnCancelOp = new Button
+            var root = new TableLayoutPanel
             {
-                Text = "Отменить операцию (сторно)",
+                Dock = DockStyle.Fill,
+                RowCount = 3,
+                ColumnCount = 1,
+                Padding = new Padding(10)
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var filterPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
                 AutoSize = true,
-                MinimumSize = new Size(195, 28),
-                BackColor = Color.FromArgb(255, 236, 236),
-                UseVisualStyleBackColor = false,
-                Margin = new Padding(0, 1, 0, 1)
+                WrapContents = true,
+                Margin = new Padding(0, 0, 0, 8)
             };
-            btnCancelOp.Click += BtnCancelOp_Click;
-            filterPanel.Controls.AddRange(new Control[] { sep, btnCancelOp });
+
+            _dtpFrom.Format = DateTimePickerFormat.Short;
+            _dtpFrom.Width = 115;
+            _dtpFrom.Value = DateTime.Today.AddMonths(-1);
+
+            _dtpTo.Format = DateTimePickerFormat.Short;
+            _dtpTo.Width = 115;
+            _dtpTo.Value = DateTime.Today;
+
+            _cmbType.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbType.Width = 135;
+            _cmbType.Items.AddRange(["Все", "Приход", "Расход", "Списание"]);
+            _cmbType.SelectedIndex = 0;
+
+            _btnShow.Text = "Показать";
+            _btnShow.AutoSize = true;
+            _btnShow.Padding = new Padding(8, 3, 8, 3);
+            _btnShow.Click += (_, _) => LoadHistory();
+
+            _btnPrintInvoice.Text = "Печать накладной";
+            _btnPrintInvoice.AutoSize = true;
+            _btnPrintInvoice.Padding = new Padding(8, 3, 8, 3);
+            _btnPrintInvoice.BackColor = Color.AliceBlue;
+            _btnPrintInvoice.Click += (_, _) => HandleSelectedInvoice(asPdf: false);
+
+            _btnPdfInvoice.Text = "Накладная в PDF";
+            _btnPdfInvoice.AutoSize = true;
+            _btnPdfInvoice.Padding = new Padding(8, 3, 8, 3);
+            _btnPdfInvoice.BackColor = Color.Honeydew;
+            _btnPdfInvoice.Click += (_, _) => HandleSelectedInvoice(asPdf: true);
+
+            _btnCancelOp.Text = "Отменить операцию (сторно)";
+            _btnCancelOp.AutoSize = true;
+            _btnCancelOp.Padding = new Padding(8, 3, 8, 3);
+            _btnCancelOp.BackColor = Color.MistyRose;
+            _btnCancelOp.Visible = CurrentSession.IsAdmin;
+            _btnCancelOp.Click += BtnCancelOp_Click;
+
+            filterPanel.Controls.AddRange(
+            [
+                new Label { Text = "С:", AutoSize = true, Padding = new Padding(0, 6, 2, 0) },
+                _dtpFrom,
+                new Label { Text = "По:", AutoSize = true, Padding = new Padding(8, 6, 2, 0) },
+                _dtpTo,
+                new Label { Text = "Тип:", AutoSize = true, Padding = new Padding(8, 6, 2, 0) },
+                _cmbType,
+                _btnShow,
+                _btnPrintInvoice,
+                _btnPdfInvoice,
+                _btnCancelOp
+            ]);
+
+            _grid.Dock = DockStyle.Fill;
+            _grid.ReadOnly = true;
+            _grid.AllowUserToAddRows = false;
+            _grid.AllowUserToDeleteRows = false;
+            _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            _grid.MultiSelect = false;
+            _grid.AutoGenerateColumns = false;
+            _grid.RowHeadersVisible = false;
+            _grid.BackgroundColor = SystemColors.Window;
+            _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", HeaderText = "№", FillWeight = 50 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "InvoiceNumber", HeaderText = "Накладная", FillWeight = 90 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "CreatedAt", HeaderText = "Дата и время", FillWeight = 130 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "OperationType", HeaderText = "Тип", FillWeight = 80 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "Артикул", FillWeight = 85 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ProductName", HeaderText = "Товар", FillWeight = 180 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Delta", HeaderText = "Изменение", FillWeight = 85 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "UnitPrice", HeaderText = "Цена, ₽", FillWeight = 95 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Supplier", HeaderText = "Поставщик", FillWeight = 130 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "OperatorRole", HeaderText = "Роль", FillWeight = 130 });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Comment", HeaderText = "Комментарий", FillWeight = 160 });
+
+            _lblSummary.Dock = DockStyle.Fill;
+            _lblSummary.AutoSize = true;
+            _lblSummary.Font = new Font(Font, FontStyle.Bold);
+            _lblSummary.Padding = new Padding(0, 8, 0, 0);
+
+            root.Controls.Add(filterPanel, 0, 0);
+            root.Controls.Add(_grid, 0, 1);
+            root.Controls.Add(_lblSummary, 0, 2);
+            Controls.Add(root);
         }
 
-        // ===== ТАБЛИЦА ОПЕРАЦИЙ =====
-        _grid = new DataGridView
+        public void LoadHistory()
         {
-            Dock = DockStyle.Fill,
-            AutoGenerateColumns = false,
-            ReadOnly = true,
-            AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false,
-            AllowUserToResizeRows = false,
-            MultiSelect = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            RowHeadersVisible = false,
-            BackgroundColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
-        };
-        ConfigureColumns();
-        _grid.DataBindingComplete += (_, _) => ApplyRowColors();
+            _btnCancelOp.Visible = CurrentSession.IsAdmin;
 
-        // ===== НИЖНЯЯ СВОДКА =====
-        var summaryPanel = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 32,
-            BackColor = Color.FromArgb(245, 245, 245),
-            Padding = new Padding(10, 6, 10, 6)
-        };
-
-        _lblSummary = new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        summaryPanel.Controls.Add(_lblSummary);
-
-        Controls.Add(_grid);
-        Controls.Add(filterPanel);
-        Controls.Add(summaryPanel);
-
-        LoadOperations();
-    }
-
-    private void ConfigureColumns()
-    {
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.Id),
-            HeaderText = "№",
-            FillWeight = 35,
-            DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter }
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.CreatedAt),
-            HeaderText = "Дата и время",
-            FillWeight = 95,
-            DefaultCellStyle = new DataGridViewCellStyle { Format = "dd.MM.yyyy HH:mm" }
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.OperationType),
-            HeaderText = "Тип",
-            FillWeight = 65,
-            DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter }
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.ProductSku),
-            HeaderText = "Артикул",
-            FillWeight = 65
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.ProductName),
-            HeaderText = "Товар",
-            FillWeight = 150
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.QuantityDelta),
-            HeaderText = "Изменение",
-            FillWeight = 65,
-            DefaultCellStyle = new DataGridViewCellStyle { Format = "+0;-0;0", Alignment = DataGridViewContentAlignment.MiddleRight }
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.UnitPrice),
-            HeaderText = "Цена, ₽",
-            FillWeight = 70,
-            DefaultCellStyle = new DataGridViewCellStyle { Format = "N2", Alignment = DataGridViewContentAlignment.MiddleRight }
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.SupplierName),
-            HeaderText = "Поставщик",
-            FillWeight = 100
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.UserFullName),
-            HeaderText = "Сотрудник",
-            FillWeight = 110
-        });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            DataPropertyName = nameof(StockOperation.Comment),
-            HeaderText = "Комментарий",
-            FillWeight = 130
-        });
-    }
-
-    public void LoadOperations()
-    {
-        if (_dtpFrom.Value.Date > _dtpTo.Value.Date)
-        {
-            MessageBox.Show("Начальная дата не может быть больше конечной.", "Фильтр дат", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        string? opType = _cmbType.SelectedItem?.ToString();
-        var ops = _operationRepo.GetOperations(_dtpFrom.Value.Date, _dtpTo.Value.Date, opType);
-
-        _grid.DataSource = null;
-        _grid.DataSource = ops;
-
-        int totalIn = ops.Where(o => o.QuantityDelta > 0).Sum(o => o.QuantityDelta);
-        int totalOut = ops.Where(o => o.QuantityDelta < 0).Sum(o => -o.QuantityDelta);
-
-        _lblSummary.Text = $"Операций найдено: {ops.Count}   |   Приход: +{totalIn} ед.   |   Расход и списание: −{totalOut} ед.";
-    }
-
-    private void ApplyRowColors()
-    {
-        foreach (DataGridViewRow row in _grid.Rows)
-        {
-            if (row.DataBoundItem is not StockOperation op)
-                continue;
-
-            row.DefaultCellStyle.BackColor = op.OperationType switch
+            DateTime from = _dtpFrom.Value.Date;
+            DateTime to = _dtpTo.Value.Date;
+            if (from > to)
             {
-                "Приход" => Color.FromArgb(236, 250, 240),
-                "Расход" => Color.FromArgb(236, 244, 255),
-                "Списание" => Color.FromArgb(255, 238, 238),
-                _ => Color.White
-            };
+                MessageBox.Show("Дата начала периода не может быть позже даты окончания.", "Проверка периода",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string? opType = _cmbType.SelectedItem?.ToString();
+            List<StockOperation> items = _operationRepo.GetOperations(from, to, opType);
+
+            _grid.Rows.Clear();
+            int totalIn = 0;
+            int totalOut = 0;
+            var culture = CultureInfo.GetCultureInfo("ru-RU");
+
+            foreach (StockOperation op in items)
+            {
+                string deltaText = op.QuantityDelta >= 0 ? $"+{op.QuantityDelta}" : op.QuantityDelta.ToString();
+                if (op.QuantityDelta >= 0) totalIn += op.QuantityDelta;
+                else totalOut += Math.Abs(op.QuantityDelta);
+
+                int rowIndex = _grid.Rows.Add(
+                    op.Id,
+                    string.IsNullOrWhiteSpace(op.InvoiceNumber) ? "—" : op.InvoiceNumber,
+                    op.CreatedAt.ToString("dd.MM.yyyy HH:mm:ss", culture),
+                    op.OperationType,
+                    op.ProductSku,
+                    op.ProductName,
+                    deltaText,
+                    op.UnitPrice.ToString("N2", culture),
+                    string.IsNullOrWhiteSpace(op.SupplierName) ? "—" : op.SupplierName,
+                    op.OperatorRole,
+                    op.Comment
+                );
+                _grid.Rows[rowIndex].Tag = op;
+
+                if (op.QuantityDelta < 0)
+                    _grid.Rows[rowIndex].DefaultCellStyle.BackColor = Color.FromArgb(255, 248, 235);
+            }
+
+            _lblSummary.Text =
+                $"Операций найдено: {items.Count}  |  Приход: +{totalIn} ед.  |  Расход и списание: −{totalOut} ед.";
         }
-    }
 
-    private void BtnCancelOp_Click(object? sender, EventArgs e)
-    {
-        if (_grid.CurrentRow?.DataBoundItem is not StockOperation op)
+        private void HandleSelectedInvoice(bool asPdf)
         {
-            MessageBox.Show("Выберите операцию в таблице.", "Нет выбора", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
+            if (_grid.CurrentRow?.Tag is not StockOperation op)
+            {
+                MessageBox.Show("Выберите операцию в таблице.", "Печать накладной",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (op.OperationType == "Списание")
+            {
+                MessageBox.Show("Для операции «Списание» накладная не формируется (выберите «Приход» или «Расход»).",
+                    "Накладная", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            Invoice? invoice = op.InvoiceId.HasValue
+                ? _invoiceRepo.GetInvoiceById(op.InvoiceId.Value)
+                : new Invoice
+                {
+                    InvoiceNumber = (op.OperationType == "Приход" ? "ПН-ОП-" : "РН-ОП-") + op.Id.ToString("D5"),
+                    InvoiceType = op.OperationType,
+                    SupplierName = op.SupplierName,
+                    Recipient = op.OperationType == "Расход" ? op.Comment : string.Empty,
+                    OperatorRole = op.OperatorRole,
+                    CreatedAt = op.CreatedAt,
+                    Comment = op.Comment,
+                    TotalItems = 1,
+                    TotalAmount = Math.Abs(op.QuantityDelta) * op.UnitPrice,
+                    Lines =
+                    [
+                        new InvoiceLine
+                        {
+                            ProductId = op.ProductId,
+                            ProductSku = op.ProductSku,
+                            ProductName = op.ProductName,
+                            Unit = "шт.",
+                            Quantity = Math.Abs(op.QuantityDelta),
+                            UnitPrice = op.UnitPrice
+                        }
+                    ]
+                };
+
+            if (invoice == null)
+            {
+                MessageBox.Show("Не удалось загрузить данные накладной.", "Ошибка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            try
+            {
+                if (!asPdf)
+                {
+                    PrintService.PrintInvoice(invoice);
+                }
+                else
+                {
+                    using var dlg = new SaveFileDialog
+                    {
+                        Filter = "Документ PDF (*.pdf)|*.pdf",
+                        FileName = $"{invoice.InvoiceNumber}_{DateTime.Now:yyyyMMdd_HHmm}.pdf"
+                    };
+                    if (dlg.ShowDialog() == DialogResult.OK)
+                    {
+                        PrintService.ExportInvoiceToPdf(invoice, dlg.FileName);
+                        MessageBox.Show($"Накладная {invoice.InvoiceNumber} сохранена:\n{dlg.FileName}",
+                            "Экспорт завершён", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка формирования накладной",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
-        if (CurrentSession.CurrentUser is null)
-            return;
-
-        var confirm = MessageBox.Show(
-            $"Отменить операцию № {op.Id} ({op.OperationType}: {op.ProductName}, {op.QuantityDelta:+0;-0;0})?\nОстаток товара будет пересчитан обратно.",
-            "Подтверждение сторно",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
-
-        if (confirm != DialogResult.Yes)
-            return;
-
-        try
+        private void BtnCancelOp_Click(object? sender, EventArgs e)
         {
-            _operationRepo.CancelOperation(op.Id, CurrentSession.CurrentUser.Id);
-            LoadOperations();
-            _onDataChanged();
-            MessageBox.Show("Операция отменена, остаток товара скорректирован.", "Готово", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, "Ошибка отмены операции", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (!CurrentSession.IsAdmin)
+            {
+                MessageBox.Show("Отмена операций (сторно) доступна только администратору.", "Доступ ограничен",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (_grid.CurrentRow?.Tag is not StockOperation op)
+            {
+                MessageBox.Show("Выберите операцию в таблице для отмены.", "Внимание",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                $"Отменить операцию №{op.Id} ({op.OperationType}, {op.ProductName}, изменение {op.QuantityDelta})?\n" +
+                "Остаток товара на складе будет скорректирован, а запись удалена из журнала операций.",
+                "Подтверждение сторно",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (confirm != DialogResult.Yes) return;
+
+            try
+            {
+                _operationRepo.CancelOperation(op.Id);
+                string actorRole = CurrentSession.CurrentUser?.RoleDisplayName ?? "Администратор";
+                _auditRepo.Log(actorRole, "Сторно операции",
+                    $"Отменена операция №{op.Id} ({op.OperationType}, товар «{op.ProductName}», дельта {op.QuantityDelta})");
+
+                LoadHistory();
+                DataChanged?.Invoke(this, EventArgs.Empty);
+                _onDataChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Ошибка сторно", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }

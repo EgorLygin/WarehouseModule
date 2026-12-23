@@ -1,120 +1,134 @@
-﻿using WarehouseModule.Models;
-using WarehouseModule.Services;
+﻿using Microsoft.Data.SqlClient;
+using WarehouseModule.Models;
 
-namespace WarehouseModule.Data;
-
-public class UserRepository
+namespace WarehouseModule.Data
 {
-    public User? GetByLogin(string login)
+    public class UserRepository
     {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT Id, Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive
-            FROM Users
-            WHERE LOWER(Login) = LOWER(@login)
-            LIMIT 1;
-            """;
-        cmd.Parameters.AddWithValue("@login", login.Trim());
+        public List<User> GetAll()
+        {
+            var list = new List<User>();
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = @"
+                SELECT Id, Login, PasswordHash, FullName, Role, IsActive
+                FROM dbo.Users
+                ORDER BY Id;";
 
-        using var reader = cmd.ExecuteReader();
-        if (!reader.Read())
-            return null;
+            using var cmd = new SqlCommand(sql, conn);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(MapUser(reader));
+            }
+            return list;
+        }
 
-        return new User
+        public User? GetByLogin(string login)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = @"
+                SELECT Id, Login, PasswordHash, FullName, Role, IsActive
+                FROM dbo.Users
+                WHERE Login = @Login;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@Login", login.Trim());
+
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? MapUser(reader) : null;
+        }
+
+        public User? GetById(int id)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = @"
+                SELECT Id, Login, PasswordHash, FullName, Role, IsActive
+                FROM dbo.Users
+                WHERE Id = @Id;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@Id", id);
+
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? MapUser(reader) : null;
+        }
+
+        public int Add(User user)
+        {
+            try
+            {
+                using var conn = DatabaseHelper.GetConnection();
+                const string sql = @"
+                    INSERT INTO dbo.Users (Login, PasswordHash, FullName, Role, IsActive)
+                    VALUES (@Login, @PasswordHash, @FullName, @Role, @IsActive);
+                    SELECT CAST(SCOPE_IDENTITY() AS INT);";
+
+                using var cmd = new SqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue("@Login", user.Login.Trim());
+                cmd.Parameters.AddWithValue("@PasswordHash", user.PasswordHash);
+                cmd.Parameters.AddWithValue("@FullName", user.FullName.Trim());
+                cmd.Parameters.AddWithValue("@Role", user.Role);
+                cmd.Parameters.AddWithValue("@IsActive", user.IsActive);
+
+                return (int)cmd.ExecuteScalar()!;
+            }
+            catch (SqlException ex) when (ex.Number == 2627 || ex.Number == 2601)
+            {
+                throw new InvalidOperationException($"Пользователь с логином «{user.Login}» уже существует.");
+            }
+        }
+
+        public void UpdateRole(int userId, string newRole)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = "UPDATE dbo.Users SET Role = @Role WHERE Id = @Id;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@Role", newRole);
+            cmd.Parameters.AddWithValue("@Id", userId);
+            cmd.ExecuteNonQuery();
+        }
+
+        public void UpdatePasswordHash(int userId, string newPasswordHash)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = "UPDATE dbo.Users SET PasswordHash = @PasswordHash WHERE Id = @Id;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@PasswordHash", newPasswordHash);
+            cmd.Parameters.AddWithValue("@Id", userId);
+            cmd.ExecuteNonQuery();
+        }
+
+        public void SetActive(int userId, bool isActive)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = "UPDATE dbo.Users SET IsActive = @IsActive WHERE Id = @Id;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@IsActive", isActive);
+            cmd.Parameters.AddWithValue("@Id", userId);
+            cmd.ExecuteNonQuery();
+        }
+
+        public void Delete(int userId)
+        {
+            using var conn = DatabaseHelper.GetConnection();
+            const string sql = "DELETE FROM dbo.Users WHERE Id = @Id;";
+
+            using var cmd = new SqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("@Id", userId);
+            cmd.ExecuteNonQuery();
+        }
+
+        private static User MapUser(SqlDataReader reader) => new()
         {
             Id = reader.GetInt32(0),
             Login = reader.GetString(1),
             PasswordHash = reader.GetString(2),
-            PasswordEncrypted = reader.GetString(3),
-            FullName = reader.GetString(4),
-            Role = reader.GetString(5),
-            IsActive = reader.GetInt32(6) == 1
+            FullName = reader.GetString(3),
+            Role = reader.GetString(4),
+            IsActive = reader.GetBoolean(5)
         };
-    }
-
-    public List<User> GetAll()
-    {
-        var list = new List<User>();
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT Id, Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive
-            FROM Users
-            ORDER BY Id;
-            """;
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            list.Add(new User
-            {
-                Id = reader.GetInt32(0),
-                Login = reader.GetString(1),
-                PasswordHash = reader.GetString(2),
-                PasswordEncrypted = reader.GetString(3),
-                FullName = reader.GetString(4),
-                Role = reader.GetString(5),
-                IsActive = reader.GetInt32(6) == 1
-            });
-        }
-
-        return list;
-    }
-
-    public void CreateUser(string login, string plainPassword, string fullName, string role)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO Users (Login, PasswordHash, PasswordEncrypted, FullName, Role, IsActive)
-            VALUES (@login, @hash, @enc, @fullName, @role, 1);
-            """;
-        cmd.Parameters.AddWithValue("@login", login.Trim());
-        cmd.Parameters.AddWithValue("@hash", PasswordHasher.ComputeSha256(plainPassword));
-        cmd.Parameters.AddWithValue("@enc", PasswordHasher.Encrypt(plainPassword));
-        cmd.Parameters.AddWithValue("@fullName", fullName.Trim());
-        cmd.Parameters.AddWithValue("@role", role);
-        cmd.ExecuteNonQuery();
-    }
-
-    public void UpdatePassword(int userId, string newPlainPassword)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Users SET PasswordHash = @hash, PasswordEncrypted = @enc WHERE Id = @id;";
-        cmd.Parameters.AddWithValue("@hash", PasswordHasher.ComputeSha256(newPlainPassword));
-        cmd.Parameters.AddWithValue("@enc", PasswordHasher.Encrypt(newPlainPassword));
-        cmd.Parameters.AddWithValue("@id", userId);
-        cmd.ExecuteNonQuery();
-    }
-
-    public void UpdateRole(int userId, string newRole)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Users SET Role = @role WHERE Id = @id;";
-        cmd.Parameters.AddWithValue("@role", newRole);
-        cmd.Parameters.AddWithValue("@id", userId);
-        cmd.ExecuteNonQuery();
-    }
-
-    public void SetActive(int userId, bool isActive)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Users SET IsActive = @active WHERE Id = @id;";
-        cmd.Parameters.AddWithValue("@active", isActive ? 1 : 0);
-        cmd.Parameters.AddWithValue("@id", userId);
-        cmd.ExecuteNonQuery();
-    }
-
-    public void DeleteUser(int userId)
-    {
-        using var conn = DatabaseHelper.GetConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "DELETE FROM Users WHERE Id = @id;";
-        cmd.Parameters.AddWithValue("@id", userId);
-        cmd.ExecuteNonQuery();
     }
 }

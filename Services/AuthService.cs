@@ -1,53 +1,75 @@
 ﻿using WarehouseModule.Data;
 using WarehouseModule.Models;
+using WarehouseModule.Utils;
 
-namespace WarehouseModule.Services;
-
-public class AuthService
+namespace WarehouseModule.Services
 {
-    private readonly UserRepository _userRepo = new();
-    private readonly AuditRepository _auditRepo = new();
-
-    public (bool Success, User? User, string ErrorMessage) Login(string login, string password)
+    public class AuthService
     {
-        if (string.IsNullOrWhiteSpace(login) || string.IsNullOrWhiteSpace(password))
-            return (false, null, "Введите логин и пароль.");
+        private readonly UserRepository _userRepo = new();
+        private readonly AuditRepository _auditRepo = new();
 
-        var user = _userRepo.GetByLogin(login);
-        if (user is null)
-            return (false, null, "Неверный логин или пароль.");
-
-        if (!user.IsActive)
+        public (bool Success, User? User, string ErrorMessage) Login(string login, string password)
         {
-            _auditRepo.Log(user.Id, "Отказ входа", "Попытка входа в заблокированную учётную запись");
-            return (false, null, "Учётная запись заблокирована администратором.");
+            if (string.IsNullOrWhiteSpace(login) || string.IsNullOrWhiteSpace(password))
+            {
+                _auditRepo.Log("Гость", "Ошибка входа", "Пустой логин или пароль");
+                return (false, null, "Введите логин и пароль.");
+            }
+
+            User? user = _userRepo.GetByLogin(login);
+            if (user == null)
+            {
+                _auditRepo.Log("Гость", "Ошибка входа", $"Неизвестный логин: {login.Trim()}");
+                return (false, null, "Неверный логин или пароль.");
+            }
+
+            if (!user.IsActive)
+            {
+                _auditRepo.Log(user.RoleDisplayName, "Отказ входа", $"Учётная запись «{user.Login}» заблокирована");
+                return (false, null, "Учётная запись заблокирована администратором.");
+            }
+
+            if (!PasswordHasher.VerifyPassword(password, user.PasswordHash))
+            {
+                _auditRepo.Log(user.RoleDisplayName, "Ошибка входа", $"Неверный пароль для логина «{user.Login}»");
+                return (false, null, "Неверный логин или пароль.");
+            }
+
+            CurrentSession.CurrentUser = user;
+            _auditRepo.Log(user.RoleDisplayName, "Вход в систему", $"Успешный вход под учётной записью «{user.Login}»");
+            return (true, user, string.Empty);
         }
 
-        if (!PasswordHasher.Verify(password, user.PasswordHash))
+        public void Logout()
         {
-            _auditRepo.Log(user.Id, "Отказ входа", "Введён неверный пароль");
-            return (false, null, "Неверный логин или пароль.");
+            if (CurrentSession.IsAuthenticated && CurrentSession.CurrentUser != null)
+            {
+                string roleLabel = CurrentSession.CurrentUser.RoleDisplayName;
+                string login = CurrentSession.CurrentUser.Login;
+                CurrentSession.CurrentUser = null;
+                _auditRepo.Log(roleLabel, "Выход из системы", $"Завершение сеанса логина «{login}»");
+            }
         }
 
-        _auditRepo.Log(user.Id, "Вход в систему", $"Роль: {user.Role}");
-        return (true, user, string.Empty);
-    }
+        public (bool Success, string ErrorMessage) ChangeOwnPassword(User user, string currentPassword, string newPassword)
+        {
+            User? dbUser = _userRepo.GetById(user.Id);
+            if (dbUser == null)
+                return (false, "Пользователь не найден.");
 
-    public (bool Success, string ErrorMessage) ChangeOwnPassword(User user, string oldPassword, string newPassword)
-    {
-        if (!user.IsSuperAdmin)
-            return (false, "Смена пароля разрешена только главному администратору.");
+            if (!PasswordHasher.VerifyPassword(currentPassword, dbUser.PasswordHash))
+                return (false, "Текущий пароль указан неверно.");
 
-        if (!PasswordHasher.Verify(oldPassword, user.PasswordHash))
-            return (false, "Текущий пароль введён неверно.");
+            if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 4)
+                return (false, "Новый пароль должен содержать не менее 4 символов.");
 
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 4)
-            return (false, "Новый пароль должен содержать не менее 4 символов.");
+            string newHash = PasswordHasher.HashPassword(newPassword);
+            _userRepo.UpdatePasswordHash(dbUser.Id, newHash);
 
-        _userRepo.UpdatePassword(user.Id, newPassword);
-        user.PasswordHash = PasswordHasher.ComputeSha256(newPassword);
-        user.PasswordEncrypted = PasswordHasher.Encrypt(newPassword);
-        _auditRepo.Log(user.Id, "Смена пароля", "Главный администратор изменил свой пароль");
-        return (true, string.Empty);
+            string actorRole = CurrentSession.CurrentUser?.RoleDisplayName ?? dbUser.RoleDisplayName;
+            _auditRepo.Log(actorRole, "Смена пароля", $"Изменён пароль учётной записи «{dbUser.Login}»");
+            return (true, string.Empty);
+        }
     }
 }

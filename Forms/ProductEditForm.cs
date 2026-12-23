@@ -1,5 +1,4 @@
-﻿using Microsoft.Data.Sqlite;
-using WarehouseModule.Data;
+﻿using WarehouseModule.Data;
 using WarehouseModule.Models;
 using WarehouseModule.Utils;
 
@@ -184,7 +183,7 @@ public class ProductEditForm : Form
             DialogResult = DialogResult.OK;
             Close();
         }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        catch (InvalidOperationException)
         {
             MessageBox.Show("Товар с таким артикулом уже существует в базе данных.", "Дубликат артикула", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }

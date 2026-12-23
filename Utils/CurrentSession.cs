@@ -4,8 +4,7 @@ namespace WarehouseModule.Utils;
 
 public static class CurrentSession
 {
-    public static User? CurrentUser { get; private set; }
-
+    public static User? CurrentUser { get; set; }
     public static bool IsAuthenticated => CurrentUser is not null;
 
     public static bool IsAdmin => CurrentUser?.IsAdmin ?? false;
